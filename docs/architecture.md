@@ -1,4 +1,4 @@
-# Architecture: Supplier PO Confirmation Agent
+# Archite2cture: Supplier PO Confirmation Agent
 
 Scope and business rules: `docs/mvp.md`. This document describes structure, trust boundaries, and the invariants every implementation must keep. Implementation details belong in specs (`docs/specs/`).
 

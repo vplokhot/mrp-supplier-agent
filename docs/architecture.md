@@ -1,92 +1,128 @@
 # Architecture: Supplier PO Confirmation Agent
 
-Scope and business rules: `docs/mvp.md`. This document describes structure, boundaries, and the invariants every implementation must keep. Implementation details belong in specs (`docs/specs/`).
+Scope and business rules: `docs/mvp.md`. This document describes structure, trust boundaries, and the invariants every implementation must keep. Implementation details belong in specs (`docs/specs/`).
 
-## 1. System boundary
-
-**Inside the system:** agent service, MRP MCP server (tools, rules engine, audit log), adapter layer, mock MRP, review UI, eval suite.
+## 1. System boundary and trust
 
 **Outside the system:**
 
-- **Supplier replies:** untrusted external input (MVP: files in a local folder).
-- **The MRP:** system of record for PO, inventory, and order data (MVP: the mock; later: the custom MRP via its own adapter).
+- **Supplier replies:** untrusted external input (`.eml` files in a local folder). Reply text may contain instructions aimed at the model (prompt injection).
+- **The MRP:** system of record (MVP: the mock; later: the custom MRP via its own adapter).
 - **The buyer:** the human who decides every escalated case.
-- **Claude API:** used by the agent service only.
+- **Claude API:** used by the agent only.
 
-Everything entering from outside (reply text, attachments, model output) is untrusted and validated before use.
+**Two sides inside the system:**
+
+- **Trusted side (code):** ingest, write core, rules engine, adapters, review API. Makes every decision and every change.
+- **Untrusted side (model):** the agent. Reads untrusted text and proposes an extraction. Treated like external input: everything it sends is validated, and nothing it sends can set facts the trusted side already knows (sender, sent date, reply id).
+
+**Deployment assumption (MVP):** everything runs on one local machine. The review API listens on localhost without authentication; this is safe only because the agent has no tools except its MCP tools (no shell, file, or web access).
 
 ## 2. Components and responsibilities
 
-| Component         | Package                         | Owns                                                                                                                                                                             |
-| ----------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Schemas           | `packages/schemas`              | The shared data contracts (zod) used by every other package. Imports nothing internal.                                                                                           |
-| Agent service     | `packages/agent`                | Understanding a reply: classifying it, extracting its facts into the extraction schema, and calling MCP tools. Owns **no** business decisions and has **no** direct data access. |
-| MRP MCP server    | `packages/mcp-server`           | All access to MRP data, the auto-apply vs. escalate decision (rules engine), review items, and the audit log. The only component that writes.                                    |
-| Rules engine      | `packages/mcp-server/src/rules` | Pure functions implementing rules R1 to R12 from `docs/mvp.md`. Input: extracted facts, PO line, demand. Output: decision, rule id, reason. No I/O.                              |
-| Adapter interface | `packages/adapters`             | Repository interfaces (`PurchaseOrderRepo`, `DemandRepo`, `InventoryRepo`, `AuditRepo`, `ReviewRepo`) and the contract tests every adapter must pass.                            |
-| Mock MRP          | `packages/mrp-mock`             | SQLite schema, seed data, and the adapter implementation used in the MVP.                                                                                                        |
-| Review UI         | `packages/review-ui`            | Showing review items to the buyer and sending approve or reject decisions to the MCP server. Owns no rules.                                                                      |
-| Eval suite        | `evals/`                        | Labeled supplier replies and the runner that scores the full pipeline against the success criteria.                                                                              |
+| Component         | Package                           | Owns                                                                                                                                                                                                                                                 |
+| ----------------- | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Schemas           | `packages/schemas`                | Shared zod contracts. Imports nothing internal.                                                                                                                                                                                                      |
+| Ingest            | `packages/core/src/ingest`        | Reading `.eml` files; parsing Message-ID, sender, sent time, subject; removing quoted messages and flagging uncertain removal; flagging forwarded emails; extracting attachment text; scanning for PO numbers; storing replies; skipping duplicates. |
+| Parsing           | `packages/core/src/parsing`       | Turning quoted text into values: dates, prices, quantities, UoM normalization; deciding format ambiguity. Pure functions.                                                                                                                            |
+| Matching          | `packages/core/src/matching`      | Resolving the sender to a supplier and the reply to PO lines. Pure functions.                                                                                                                                                                        |
+| Rules engine      | `packages/core/src/rules`         | R1 to R15. Pure functions. Input: reply facts, parsed extraction, sender match, PO match, PO line, pending-item flag, demand, threshold. Output: `Decision`.                                                                                         |
+| Write core        | `packages/core/src/write`         | The only code that changes PO lines, review items, reply status, or the audit log. Idempotency, version checks, approval effects.                                                                                                                    |
+| MRP MCP server    | `packages/mcp-server`             | The agent's interface: read tools, `propose_po_update`, `escalate_reply`. Each session is bound to one reply id by the orchestrator. No approval capability.                                                                                         |
+| Review API        | `packages/review-api`             | The buyer's interface (HTTP, localhost): queue, activity, set-aside list, approve, reject, reprocess, send to review.                                                                                                                                |
+| Orchestrator      | `packages/agent/src/orchestrator` | Code that runs a batch: triggers ingest, processes stored replies in sent-time order, starts one agent session per reply, enforces turn and time limits. Owns no decisions.                                                                          |
+| Agent             | `packages/agent/src/agent`        | The Claude Agent SDK session and its prompt. Classifies the reply, locates and quotes facts, writes a summary for the buyer. Owns no decisions and no data access.                                                                                   |
+| Adapter interface | `packages/adapters`               | Repository interfaces and the contract tests every adapter must pass.                                                                                                                                                                                |
+| Mock MRP          | `packages/mrp-mock`               | SQLite schema, seed data, and the MVP adapter.                                                                                                                                                                                                       |
+| Review UI         | `packages/review-ui`              | Showing the buyer's lists and calling the review API. Owns no rules.                                                                                                                                                                                 |
+| Eval suite        | `evals/`                          | Labeled replies, recorded extractions, and the runner.                                                                                                                                                                                               |
 
 ## 3. Invariants
 
-These hold regardless of implementation. Changing one requires a decision entry in section 6.
+Changing one requires a decision entry in section 6.
 
-1. The agent service accesses MRP data only through MCP tools. It never imports `adapters` or `mrp-mock`.
-2. `propose_po_update` is the only path that changes PO data, for agent and buyer alike.
-3. The auto-apply vs. escalate decision is made by the rules engine in code, never by a model or a prompt.
-4. The rules engine is pure: same input, same output, no I/O.
-5. Human approval is recorded by the review UI through the MCP server, never asserted by the agent. No tool input the agent controls can mark a change as approved.
-6. Every outcome (auto-apply, escalate, approve, reject, no change) writes an audit entry with reply id, rule id, reason, and before and after values.
-7. External input and model output are parsed against a schema before use. Failure means retry once, then escalate; never guess.
-8. Processing the same reply twice causes no additional change (idempotency keyed on reply id).
-9. Only the adapter layer knows which MRP backend is in use.
+1. **Reply facts come from ingest only.** Reply id, sender, sent date, subject, and found PO numbers are set by ingest. No agent tool accepts them as input; the agent session is bound to its reply id.
+2. **The model finds, code decides, and model judgments have code backstops.** The agent supplies classification, quotes, and field states. Parsing, matching, ambiguity of formats, and every outcome are decided in code. The model judgments the rules still depend on are the irrelevant classification (R1), the confirmation classification (R14), and "not stated" field states. Each is backed by code: R1 also requires no PO number found by ingest; quotes are verified (invariant 6); and any price, quantity, or date in the reply not covered by a quote makes the reply ambiguous (R6). Residual risk is measured by the live evals.
+3. **One writer inside this system.** All changes this system makes to PO lines, review items, reply status, and the audit log go through the write core. This system changes a PO line only when the rules return `auto_apply` or the buyer approves a pending, non-stale review item. People may also edit lines directly in the MRP (for example after a record-only approval); invariant 9 keeps those edits visible.
+4. **The agent cannot approve.** No MCP tool approves. The review API is a separate interface the agent is not given, and the agent runs with only its MCP tools.
+5. **Pure decision logic.** Parsing, matching, and rules are pure: same input, same output, no I/O. Configuration (threshold, time zone, PO number pattern, UoM aliases) is passed in.
+6. **Validate everything from the untrusted side.** Agent tool input is parsed against a schema, and every quote (field quotes, `replyTypeQuote`, `acceptanceQuote`) must appear verbatim, after whitespace normalization, in the subject, new message, or attachment text. Invalid input is returned as a tool error; the second invalid submission in a session escalates the reply automatically (`extraction_invalid`).
+7. **Exactly one audit entry per action** (section 5). Returning an earlier result for a duplicate is not an action.
+8. **Idempotency.** A Message-ID is ingested once. A reply is decided once (reprocess creates a new decision and supersedes the old item, and is itself audited). A review item is decided once.
+9. **Version checks.** Every change to a PO line's values increments its version, whoever makes it. The adapter contract requires this (the mock uses a database trigger; the real MRP adapter must provide an equivalent, such as a version column or last-modified time). Approval applies only if the version matches the one stored on the review item; otherwise the item becomes `stale`.
+10. **Only the adapter layer knows which MRP backend is in use.**
 
-## 4. Main flow (one reply)
+## 4. Main flows
 
-1. **Agent service** loads a reply and its attachments from the input folder and derives a reply id (content hash).
-2. **Agent service** classifies the reply and extracts its facts with Claude; output is validated against `ReplyExtraction`. Invalid output is retried once with the validation errors, then marked for escalation.
-3. **Agent service** calls `find_po_lines` to identify the PO line.
-4. **Agent service** calls `get_demand_for_part` to understand impact (used to explain the case; the decision is still made in step 6).
-5. **Agent service** calls `propose_po_update` with the reply id, the extraction, and the matched PO line id.
-6. **MCP server** checks idempotency, reloads the PO line and demand itself (it does not trust values passed by the agent), and runs the rules engine.
-7. **MCP server** either applies the change or creates a review item, writes the audit entry, and returns the outcome, rule id, and reason.
-8. **Buyer** opens the review UI and approves or rejects. Approval calls the same write path with the buyer's decision recorded by the UI; the audit entry records who approved.
+**A run**
+
+1. **Orchestrator** triggers **ingest**, which stores each new `.eml` as a `Reply` (or escalates it with `missing_headers` or `no_content`, or skips a duplicate Message-ID).
+2. **Orchestrator** takes `pending` replies in sent-time order and starts an agent session bound to each.
+3. **Agent** reads the reply (subject, new message, attachment text), may call read tools, then calls `propose_po_update` with its extraction and summary, or `escalate_reply` with a reason code and note.
+4. **Write core** validates the extraction and verifies its quotes, scans for uncovered values, parses quotes, resolves the sender, matches the PO line, loads the line, pending-item flag, and demand, runs the rules, acts, audits, and returns the outcome, rule id, and reason to the agent.
+5. If the agent session ends without either call (turn limit, error), the **orchestrator** escalates the reply with `agent_incomplete`.
+
+**Buyer actions:** see `docs/mvp.md` section 6. Approve: write core checks the item is `pending` and the line version matches, applies or records, audits. Reprocess: write core marks the item `superseded`, resets the reply to `pending`, and the next run processes it again.
 
 ## 5. Key data
 
 Names and meaning only; full schemas live in `packages/schemas`.
 
-| Entity            | Important fields                                                                                                                                                                         |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PoLine`          | `id`, `poNumber`, `lineNumber`, `supplierId`, `partId`, `quantity`, `uom`, `unitPrice`, `currency`, `requestedDate`, `promisedDate` (nullable), `status` (`open`, `confirmed`, `closed`) |
-| `ReplyExtraction` | `replyId`, `replyType`, `poNumber`, `lineNumber`, `quantity`, `uom`, `unitPrice`, `promisedDate`, `ambiguousFields` (list), `evidence` (quoted text per field)                           |
-| `DemandItem`      | `workOrderId`, `partId`, `quantityNeeded`, `needDate`, `salesOrderId` (nullable)                                                                                                         |
-| `Decision`        | `outcome` (`auto_apply`, `escalate`, `no_change`), `ruleId` (`R1` to `R12`), `reason`                                                                                                    |
-| `ReviewItem`      | `id`, `replyId`, `poLineId`, `extraction`, `decision`, `status` (`pending`, `approved`, `rejected`), `decidedBy`, `decidedAt`                                                            |
-| `AuditEntry`      | `id`, `timestamp`, `replyId`, `poLineId`, `actor` (`system` or buyer id), `ruleId`, `outcome`, `before`, `after`, `reason`                                                               |
+| Entity            | Important fields                                                                                                                                                                                                                                                                                                                |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Supplier`        | `id`, `name`, `emailAddresses`, `emailDomains`. A domain listed for more than one supplier resolves only through an exact address.                                                                                                                                                                                              |
+| `PoLine`          | `id`, `poNumber`, `lineNumber`, `supplierId`, `partId`, `quantity` (decimal), `uom`, `unitPrice` (integer cents), `currency`, `requestedDate`, `promisedDate` (nullable), `status`, `lastAppliedReplyAt` (nullable timestamp), `version`                                                                                        |
+| `Reply`           | `id` (Message-ID), `sender`, `sentAt` (timestamp), `subject`, `newMessage`, `attachmentsText`, `foundPoNumbers`, `forwarded`, `quoteRemoval` (`clean`, `uncertain`), `status` (`pending`, `auto_applied`, `acknowledged`, `escalated`, `set_aside`)                                                                             |
+| `ExtractedField`  | `state` (`stated`, `not_stated`, `ambiguous`), `quotes` (exact text, one per candidate)                                                                                                                                                                                                                                         |
+| `ReplyExtraction` | `replyType` with `replyTypeQuote`, `lineRef`, `quantity`, `uom`, `unitPrice` (with `currency` and `priceBasis`), `promisedDate`, `shipDate`, `deliverySplits` (list of quoted quantity and date pairs), `acceptanceQuote` (nullable); the value fields are each an `ExtractedField`                                             |
+| `DemandItem`      | `workOrderId`, `status`, `partId`, `quantityNeeded`, `needDate`, `salesOrderId` (nullable)                                                                                                                                                                                                                                      |
+| `Decision`        | `outcome` (`auto_apply`, `acknowledge`, `escalate`, `set_aside`), `ruleId`, `reason`, `proposedChange` (set for every escalation that approval can apply)                                                                                                                                                                       |
+| `ReviewItem`      | `id`, `replyId`, `source` (`rules`, `agent`, `ingest`, `buyer`), `ruleId` (nullable), `reasonCode`, `poLineId` (nullable), `poLineVersion` (nullable), `matchCandidates`, `proposedChange` (nullable), `agentSummary` (nullable), `status` (`pending`, `approved`, `rejected`, `stale`, `superseded`), `decidedBy`, `decidedAt` |
+| `AuditEntry`      | `id`, `timestamp`, `action`, `actor`, `replyId`, `reviewItemId` (nullable), `poLineId` (nullable), `ruleId` (nullable), `reasonCode`, `reason`, `before` (nullable), `after` (nullable)                                                                                                                                         |
 
-Conventions: IDs are opaque strings; dates are ISO `YYYY-MM-DD`; money is stored as integer cents with a currency code; quantities always carry a `uom`.
+**Audit actions:** `auto_apply`, `acknowledge`, `escalate`, `set_aside`, `send_to_review`, `approve`, `reject`, `mark_stale`, `reprocess`. `ruleId` is set when the rules engine decided. `before` and `after` are set when a PO line is involved.
 
-**MCP tools (MVP)**
+**Actor:** `system` (write core and ingest), `agent` (`escalate_reply`), or the configured buyer name.
 
-| Tool                  | Type          | Purpose                                                        |
-| --------------------- | ------------- | -------------------------------------------------------------- |
-| `find_po_lines`       | read          | Find open PO lines by PO number, supplier, or part             |
-| `get_po_line`         | read          | Current values of one PO line                                  |
-| `get_demand_for_part` | read          | Work orders and sales orders that need a part, with need dates |
-| `get_inventory`       | read          | Stock on hand for a part                                       |
-| `propose_po_update`   | write (gated) | Run the rules and apply or escalate; the only write path       |
+**Reason codes:** `rule` (decided by a rule; see `ruleId`), `missing_headers`, `no_content`, `extraction_invalid`, `agent_incomplete`, `agent_cannot_extract`, `agent_other` (with the agent's note), `buyer_sent_to_review`.
+
+**Agent summary:** plain text written by the model from untrusted input. Stored on the review item, shown to the buyer labelled as AI-generated, never used for decisions, rendered as text only.
+
+**Conventions:** IDs are opaque strings; business dates (requested, promised, need) are ISO `YYYY-MM-DD`; event times (sent, applied, decided, audit) are ISO 8601 timestamps with offset; money is integer cents with a currency code; quantities are decimals and always carry a `uom`.
+
+**MCP tools (agent only; each session bound to one reply)**
+
+| Tool                  | Type   | Purpose                                                                                  |
+| --------------------- | ------ | ---------------------------------------------------------------------------------------- |
+| `find_po_lines`       | read   | Active PO lines by PO number or part (to understand the reply; does not affect matching) |
+| `get_po_line`         | read   | Current values of one PO line                                                            |
+| `get_demand_for_part` | read   | Open and released work orders and their sales orders for a part                          |
+| `get_inventory`       | read   | Stock on hand for a part                                                                 |
+| `propose_po_update`   | submit | Submit the extraction and summary for the bound reply; the write core decides and acts   |
+| `escalate_reply`      | submit | Send the bound reply to review with a reason code and note; never changes a PO line      |
+
+**Review API (buyer only, HTTP on localhost):** `GET /review-items`, `GET /activity`, `GET /set-aside`, `POST /review-items/:id/approve`, `POST /review-items/:id/reject`, `POST /review-items/:id/reprocess` (stale items only), `POST /set-aside/:replyId/review`.
+
+**Evals:** deterministic tests (parsing, matching, rules, write core) run on every change, using recorded extractions as fixtures. Live evals call Claude, run each case 3 times, and run on demand and before each milestone closes, not on every commit (cost and an API key).
 
 ## 6. Key decisions
 
-| Decision                                                                                       | Alternatives considered                            | Why                                                                                                  |
-| ---------------------------------------------------------------------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| MCP server is the single seam to the MRP                                                       | Agent calls the MRP API directly                   | One place for rules, audit, and validation; backend can be swapped; tools can be tested on their own |
-| Rules live in code inside the write tool                                                       | Rules in the system prompt                         | Decisions must be deterministic, testable, and impossible for the model to bypass                    |
-| Server reloads PO and demand data before deciding                                              | Trust values passed by the agent                   | The agent could pass wrong or stale values; the decision must use the system of record               |
-| Escalation signals are objective (null, multiple candidates, validation failure)               | Model self-reported confidence                     | Self-reported confidence is poorly calibrated                                                        |
-| One agent loop with tools for the MVP                                                          | Separate intake, reconciliation, and action agents | Fewer handoffs, cheaper, easier to evaluate; split later only if evals show a benefit                |
-| Ports and adapters with a SQLite mock first                                                    | Build directly against the custom MRP              | The agent can be built and tested before the MRP exists; contract tests guarantee the later swap     |
-| TypeScript on Node, zod, MCP TypeScript SDK, Claude Agent SDK, better-sqlite3, Vitest, Fastify | Python stack                                       | Matches the custom MRP's ecosystem; first-class SDK support; one language end to end                 |
-| Money as integer cents                                                                         | Floating-point numbers                             | Prevents rounding errors in price comparisons (R4)                                                   |
+| Decision                                                                                                   | Alternatives considered                                   | Why                                                                                                                                                                                    |
+| ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ingest is code on the trusted side                                                                         | Agent reads the file and passes the facts                 | Sender, date, and id must not depend on a model reading untrusted text; prevents prompt injection from changing them                                                                   |
+| Agent sessions are bound to one reply id                                                                   | Reply id as a tool input                                  | The agent cannot act on a different reply                                                                                                                                              |
+| The model finds and quotes; code parses and decides                                                        | The model returns normalized values and decides ambiguity | Parsing is deterministic and testable; the model's reading is never trusted for values                                                                                                 |
+| R14 uses the model's confirmation classification                                                           | Require every field to be restated                        | Suppliers often confirm in one line. Risk is limited: R14 never changes a value, only sets the line's existing date as confirmed, and requires a quoted confirmation; evals measure it |
+| Code backstops for the model's "not stated" and classifications (quote verification, uncovered-value scan) | Trust the agent's field states                            | A missed price or quantity would otherwise be treated as unchanged and could auto-apply; a fabricated quote could trigger R14                                                          |
+| Forwarded emails and uncertain quote removal escalate (R6)                                                 | Process them normally                                     | Inline answers can be stripped with the quoted text, leaving a reply that looks like a plain confirmation                                                                              |
+| The write core matches PO lines                                                                            | Agent picks the line                                      | Matching is a business decision                                                                                                                                                        |
+| Write core reloads data before deciding                                                                    | Trust values from the agent                               | Decisions use the system of record                                                                                                                                                     |
+| Separate review API for the buyer                                                                          | Approval through an MCP tool                              | With no authentication, any approval input on the agent's interface could be sent by the agent                                                                                         |
+| Approval applies the stored change with a version check; reprocess for stale items                         | Re-run the rules on approval                              | Re-running would escalate the same change again; the version check prevents applying to a changed line                                                                                 |
+| A pending review item blocks auto-apply on its line (R4)                                                   | Let later replies auto-apply                              | Prevents a later reply from silently making a pending decision stale                                                                                                                   |
+| Replies processed in sent-time order, and older replies escalate (R5); times are timestamps                | File order; day-only dates                                | An older reply must not overwrite newer information, including two replies on the same day                                                                                             |
+| Message-ID as reply id                                                                                     | Hash of the file                                          | The same email exported twice is the same reply                                                                                                                                        |
+| One agent per reply with tools, orchestrated by code                                                       | One workflow with no agent; several agents                | The agent adds value in reading messy replies; code keeps control of order, limits, and decisions; split only if evals show a benefit                                                  |
+| Ports and adapters with a SQLite mock first                                                                | Build against the custom MRP directly                     | Build and test before the MRP exists; contract tests guarantee the swap                                                                                                                |
+| TypeScript on Node, zod, MCP TypeScript SDK, Claude Agent SDK, better-sqlite3, Vitest, Fastify             | Python stack                                              | First-class SDK support; one language end to end                                                                                                                                       |
+| Money as integer cents; prices below one cent out of scope                                                 | Floating point; decimal strings                           | No rounding errors in R7; sub-cent pricing is rare for this MVP                                                                                                                        |

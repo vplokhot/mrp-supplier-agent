@@ -4,105 +4,148 @@
 
 Buyers at manufacturing companies send purchase orders (POs) to suppliers and must read every reply by hand, compare it to the PO, and retype confirmed quantities, prices, and dates into the MRP. Replies arrive in inconsistent formats and are often missed, so the MRP plans against outdated supplier dates. Shortages are then discovered when production starts, when fixing them is slow and expensive.
 
-The MVP lets a buyer drop in a batch of supplier replies and get back: the PO lines that were safely updated, and a review queue of everything that needs a human decision, each with a reason.
+The MVP lets a buyer drop in a batch of supplier replies and get back three lists: PO lines that were updated automatically, a review queue of everything that needs a human decision (each with a reason), and replies set aside as irrelevant.
 
 ## 2. Success criteria
 
-Measured on the eval set (at least 40 labeled supplier replies):
+Measured on the eval set (at least 40 labeled supplier replies), with every case run 3 times:
 
-1. **False auto-updates: 0.** No reply that should be escalated is ever auto-applied.
-2. **Escalation recall for price and quantity changes: 100%.**
-3. **Extraction accuracy of at least 95%** for each of: PO number, line number, quantity, unit price, promised date.
-4. **Idempotency:** processing the same reply twice produces no additional changes.
-5. **Every outcome has an audit entry** with the reply id, the rule applied, and the before and after values.
+1. **False auto-updates: 0** across all runs. No reply that should be escalated is ever auto-applied.
+2. **Escalation recall for price and quantity changes: 100%** across all runs.
+3. **No reply containing a PO number is set aside.**
+4. **Extraction accuracy of at least 95%** for each of: line reference, quantity, unit price, promised date. An "ambiguous" result counts as correct when the label is ambiguous.
+5. **Idempotency:** a reply with a Message-ID already seen is skipped, and a review item can be decided only once.
+6. **Every action has exactly one audit entry** (actions are listed in `docs/architecture.md` section 5).
 
 ## 3. Scope
 
 **In scope**
 
-- Supplier replies loaded from a local folder (`.eml` or `.txt`), including text-based PDF attachments
-- One PO line per reply
+- Supplier replies as `.eml` files in a local folder, processed in a run, oldest first by sent time
+- Text from the subject, the new message, and text-based PDF attachments
+- Replies about one PO line; anything else is escalated
 - Reply types: confirmation, date change, quantity change, price change, partial shipment, irrelevant
-- A mock MRP (SQLite) with seed data: parts, suppliers, PO lines, inventory, work orders, sales orders
-- MCP server with read tools and one gated write tool (`propose_po_update`)
-- Rules engine implementing the decision table in section 5
-- Review queue with approve and reject
+- A mock MRP (SQLite) with seed data: suppliers (with email addresses and domains), parts, PO lines, inventory, work orders, sales orders
+- Ingest (code), an orchestrator (code), and one agent (Claude) per reply
+- MCP server for the agent: read tools, `propose_po_update`, `escalate_reply`
+- Rules engine implementing section 5
+- Review UI for one buyer: review queue, activity list (auto-applied and acknowledged lines), set-aside list
 - Audit log
-- Eval suite with labeled cases, runnable locally and in CI
+- Eval suite with labeled cases
 
 **Out of scope (deferred)**
 
-- Live inbox connection (Gmail, Microsoft Graph, IMAP)
+- Live inbox connection; files that are not `.eml`
+- Processing forwarded emails and inline answers written inside a quoted PO (both are detected and escalated by R6)
+- Email authentication (SPF/DKIM); the From header is trusted
 - Scanned or image-only PDFs (OCR)
-- Replies covering more than one PO line
+- Applying replies that cover more than one PO line, or splitting a line into several deliveries (the buyer handles these in the MRP)
+- Invoices, advance shipping notices, and price-list updates as their own types (if they contain a PO number, they are escalated)
+- Supplier part number mapping
 - Sending or drafting emails to suppliers
-- Currencies other than CAD; unit-of-measure conversion
-- Connecting to the real MRP (the adapter is built later)
-- User accounts, roles, authentication
+- Currencies other than CAD; unit-of-measure conversion; prices below one cent
+- Connecting to the real MRP
+- User accounts, roles, authentication (one buyer, named in configuration)
 - Deployment, hosting, monitoring
 - Splitting the agent into several cooperating agents
 
 ## 4. Core workflow
 
-1. The **buyer** places supplier replies in the input folder and starts a run.
-2. The **agent** reads one reply and classifies its type.
-3. The **agent** extracts the reply's facts into the extraction schema (section 6 terms). Output that fails schema validation is retried once with the validation errors, then escalated.
-4. The **MCP server** finds the matching PO line and returns its current values.
-5. The **MCP server** finds demand for the part: work orders that need it, their need dates, and the sales orders they serve.
-6. The **rules engine** compares the extracted facts with the PO line and demand, and decides the outcome using the table in section 5.
-7. The **MCP server** applies the change (auto-apply) or creates a review item (escalate), and writes an audit entry either way.
-8. The **buyer** reviews escalated items and approves or rejects each one. Approved changes are applied through the same write path and audited.
+1. The **buyer** places `.eml` files in the input folder and starts a run.
+2. **Ingest (code)** reads each new file: parses Message-ID, sender, sent date, and subject; removes quoted earlier messages and flags the reply when removal is uncertain (for example, text written inside the quoted part); flags forwarded emails; extracts attachment text; scans for PO numbers; and stores the reply. A Message-ID seen before is skipped. A file with missing headers, or with no new message and no attachment text, is escalated with a reason code.
+3. The **orchestrator (code)** takes stored replies in sent-time order and starts one agent session per reply, bound to that reply.
+4. The **agent (Claude)** reads the reply, may use read tools to understand it, and submits its extraction with `propose_po_update`, or calls `escalate_reply` if it cannot. The agent locates and quotes facts; it does not decide anything. Code checks that every quote actually appears in the reply. If the extraction fails validation twice, the server escalates the reply.
+5. The **write core (code)** parses the quoted values, matches the reply to a PO line, loads the line and its demand, runs the rules, and acts: auto-apply, acknowledge, escalate, or set aside. Every action is audited.
+6. The **buyer** works the review queue (approve, reject, or reprocess a stale item), checks the activity list, and can spot-check set-aside replies and send any of them to review.
 
-## 5. Business rules: auto-apply vs. escalate
+## 5. Business rules
 
-Rules are evaluated top to bottom; the **first match wins**.
+The rules engine decides; the agent only supplies the extraction. Rules are evaluated top to bottom; the **first match wins**.
 
-| #   | Situation                                                                                       | Outcome                             |
-| --- | ----------------------------------------------------------------------------------------------- | ----------------------------------- |
-| R1  | Reply is irrelevant (not about a PO)                                                            | No change; audit only               |
-| R2  | Reply cannot be matched to exactly one open PO line                                             | Escalate                            |
-| R3  | Any required field is missing or ambiguous (see note)                                           | Escalate                            |
-| R4  | Unit price differs from the PO line                                                             | Escalate                            |
-| R5  | Quantity differs from the PO line (including partial shipments)                                 | Escalate                            |
-| R6  | Unit of measure differs from the PO line                                                        | Escalate                            |
-| R7  | Promised date is earlier than the current promised date                                         | Escalate                            |
-| R8  | Promised date is later and any open work order needs the part before the new promised date      | Escalate                            |
-| R9  | Promised date is later by more than 3 calendar days                                             | Escalate                            |
-| R10 | Promised date is later by 1 to 3 calendar days and no work order is affected (R8 did not match) | Auto-apply: update promised date    |
-| R11 | Quantity, price, unit of measure, and date all match the PO line                                | Auto-apply: set status to confirmed |
-| R12 | Anything not covered above                                                                      | Escalate                            |
+| #   | Situation                                                                                                                                                                                                                  | Outcome                                                                                                                                        |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| R1  | No PO number found in the reply (code scan) **and** the agent classified it irrelevant                                                                                                                                     | Set aside                                                                                                                                      |
+| R2  | Sender does not resolve to exactly one supplier                                                                                                                                                                            | Escalate                                                                                                                                       |
+| R3  | Reply does not match exactly one active PO line of that supplier                                                                                                                                                           | Escalate                                                                                                                                       |
+| R4  | The matched line has a pending review item                                                                                                                                                                                 | Escalate                                                                                                                                       |
+| R5  | Reply was sent before the line's last applied supplier reply                                                                                                                                                               | Escalate                                                                                                                                       |
+| R6  | The reply or any field is ambiguous (see below)                                                                                                                                                                            | Escalate                                                                                                                                       |
+| R7  | Stated currency is not CAD, or stated unit price differs from the line                                                                                                                                                     | Escalate                                                                                                                                       |
+| R8  | Stated quantity differs from the line, or delivery is split across more than one date or quantity                                                                                                                          | Escalate                                                                                                                                       |
+| R9  | Stated unit of measure (after normalization) differs from the line                                                                                                                                                         | Escalate                                                                                                                                       |
+| R10 | Stated promised date is earlier than the current promised date                                                                                                                                                             | Escalate                                                                                                                                       |
+| R11 | Stated promised date is later than the current promised date, and any open or released work order needs the part on or before the new date                                                                                 | Escalate                                                                                                                                       |
+| R12 | Stated promised date is later than the current promised date by more than the threshold (3 calendar days)                                                                                                                  | Escalate                                                                                                                                       |
+| R13 | Stated promised date is later by 1 day up to the threshold                                                                                                                                                                 | Auto-apply: set promised date; status `confirmed`                                                                                              |
+| R14 | Agent classified the reply as a confirmation with quoted evidence, every stated field equals the line, and either the stated date equals the current promised date or no date is stated and acceptance of the PO is quoted | Line `open`: auto-apply, set promised date to the current promised date, status `confirmed`. Line already `confirmed`: acknowledge (no change) |
+| R15 | Anything not covered above                                                                                                                                                                                                 | Escalate                                                                                                                                       |
 
-Notes:
+**The model finds, code decides**
 
-- **"Missing or ambiguous" (R3)** is decided by objective signals, not by the model rating its own confidence: a required field is null, the extractor found more than one candidate value (e.g. two dates in the new message), or schema validation failed after one retry. Model self-reported confidence is not used for decisions.
-- **"Current promised date"** is the PO line's promised date if the supplier has confirmed before, otherwise its requested date.
-- **The 3-day threshold (R9, R10)** assumes work orders are typically scheduled with about a week of buffer. It is a configuration value, revisited after the first eval runs.
-- **R12 is the default and fails safe.** A new situation is escalated until a rule is added for it.
+- The agent returns, for each field, whether it is stated, not stated, or has several candidates, with the exact text it quoted. Code parses and normalizes those quotes; the agent's own reading of a value is never used.
+- Text searched: subject, new message, and attachment text. If they disagree on a field, the field is ambiguous.
+- Rules compare only stated fields. A field that is not stated is treated as unchanged.
+- **Where the model's judgment still matters, and the backstops.** Three outcomes depend on the agent: its "irrelevant" classification (R1), its "confirmation" classification (R14), and its report that a field is not stated. Each has a code backstop: R1 also requires that code finds no PO number; every quote must appear verbatim in the reply; and any price, quantity, or date in the reply that no quote covers makes the reply ambiguous (R6). The remaining risk is measured by the evals, not assumed away.
+- **Current promised date** = the line's promised date if set, otherwise its requested date.
 
-## 6. Glossary
+**Ambiguous (R6)** at the reply level means any of: the reply is a forwarded email; quote removal was uncertain; an uncovered value appears in the new message or attachment text. A price, quantity, or date is **covered** if a quote includes it, or if it equals a value the line already has (quantity, unit price, line total of quantity times unit price, requested date, current promised date). The subject is not scanned. Anything else, such as tax, freight, or an unexplained date, is uncovered. This is deliberately strict and is tuned with the evals. At the field level it means any of: more than one candidate value; a date code cannot resolve to one calendar day; a date earlier than the sent date; only a ship date given (promised date means delivery at our site); a price not stated per unit of the line's unit of measure; a price below one cent.
+
+**Dates** (resolved by code, in the plant time zone): ISO and month-name dates resolve; numeric dates resolve only when the day and month cannot be swapped (a part above 12, or both parts equal); two-digit years are 20xx; relative dates ("next Friday", "in 2 weeks") resolve from the sent date; dates relative to the order ("2 weeks ARO") are ambiguous in the MVP.
+
+**Work orders in R11** are those with status `open` or `released`, including need dates already past.
+
+**Units of measure** are normalized by a code alias table (for example `pcs`, `ea`, `each` → `EA`). An unknown spelling counts as different (R9).
+
+**The threshold** in R12 and R13 is a configuration value passed to the rules engine. It assumes work orders are scheduled with about a week of buffer and is revisited after the first eval runs.
+
+**R15 is the default and fails safe.** A new situation is escalated until a rule is added for it.
+
+## 6. What buyer actions do
+
+| Review item came from                                                                                                           | Approve                                                                                                                           |
+| ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| R7, R8 (supplier changes the total quantity), R9, R10, R11, R12                                                                 | Writes the stated values to the line. Status becomes `confirmed` if the line then has a promised date; otherwise it stays `open`. |
+| R8 (partial shipment or split delivery), R2, R3, R4, R5, R6, R15, ingest or agent escalations, replies the buyer sent to review | Records the decision only. The buyer updates the MRP by hand.                                                                     |
+
+- **Reject** changes nothing and closes the item.
+- **Stale:** if the line changed after the item was created, approve is refused and the item is marked stale. Only a stale item can be **reprocessed**: the item is superseded, the reply goes back to pending, and the next run processes it against the current line.
+- **Send to review:** moves a set-aside reply into the review queue.
+
+## 7. Glossary
 
 - **Purchase order (PO):** a formal order sent to a supplier. Has one or more lines.
+- **PO number:** the PO identifier, in a format configured for the plant (for example `PO-12345`).
 - **PO line:** one part on a PO, with quantity, unit of measure, unit price, requested date, promised date, and status.
-- **Requested date:** the date the buyer asked for delivery.
-- **Promised date:** the date the supplier has committed to. Empty until the supplier confirms.
-- **Status (PO line):** `open` (sent, not confirmed), `confirmed`, `closed`.
-- **Supplier reply:** any message from a supplier about a PO, including attachments.
-- **Work order (WO):** an instruction to the factory to build a quantity of a product. Consumes parts.
+- **Active PO line:** a line with status `open` or `confirmed`.
+- **Requested date:** the delivery date the buyer asked for.
+- **Promised date:** the delivery date at our site that the supplier has committed to. Empty until the supplier commits.
+- **Current promised date:** the promised date if set, otherwise the requested date.
+- **Status (PO line):** `open` (no committed date yet), `confirmed` (supplier has committed to a date), `closed` (received or cancelled).
+- **Supplier reply:** an email from a supplier, with its attachments.
+- **New message:** the part of a reply written by the sender, excluding quoted earlier messages.
+- **Stated / not stated / ambiguous:** the three states of an extracted field.
+- **Work order (WO):** an instruction to the factory to build a quantity of a product. Consumes parts. Status `open`, `released`, `completed`, or `cancelled`.
 - **Need date:** the date a work order needs a part in stock.
 - **Sales order (SO):** a customer order. Work orders are linked to the sales orders they fulfill.
-- **Demand:** the work orders (and through them, sales orders) that need a part.
-- **Pegging:** the link from a supply (a PO line) to the demand it will cover.
+- **Demand:** the open and released work orders (and through them, sales orders) that need a part.
 - **Unit of measure (UoM):** the unit a quantity is counted in, e.g. `EA` (each), `M` (metre), `KG`.
-- **Buyer:** the person responsible for purchasing and supplier follow-up; reviews escalations.
-- **Auto-apply:** a change written to the MRP without human approval, allowed only by rules R10 and R11.
-- **Escalate:** create a review item for the buyer; no change is made until they approve.
+- **Run:** one processing pass over the new files in the input folder.
+- **Buyer:** the person responsible for purchasing and supplier follow-up; decides review items.
+- **Auto-apply:** a change written to a PO line without human approval, allowed only by R13 and R14.
+- **Acknowledge:** a reply that confirms what the line already says; recorded, no change.
+- **Escalate:** create a review item for the buyer. The system changes nothing for that reply; the buyer's decision determines what, if anything, changes.
+- **Set aside:** an irrelevant reply (R1); no change, listed for spot checks.
 
-## 7. Open questions
+## 8. Open questions
 
 Each question has a working assumption so development can proceed.
 
-1. Do suppliers confirm several PO lines in one reply? _Assume no for the MVP; if more than one PO line is detected, escalate (R2)._
-2. Should an earlier promised date ever be auto-applied? _Assume no (R7); early stock ties up cash and space, so a buyer decides._
-3. Should work-order impact consider stock on hand (a later date may be fine if inventory covers the need)? _Assume no for the MVP; any work order with a need date before the new promised date escalates. Revisit in v2._
-4. How long after a PO is sent should a missing reply trigger a follow-up? _Out of scope for the MVP._
-5. Are calendar days or working days used for date thresholds? _Assume calendar days._
+1. Should an earlier promised date ever be auto-applied? _Assume no (R10); early stock ties up cash and space._
+2. Should work-order impact consider stock on hand? _Assume no for the MVP (R11). Revisit in v2._
+3. Can suppliers' line numbers differ from ours? _Assume they match; a line number not on the PO fails R3._
+4. Calendar days or working days for the threshold? _Assume calendar days._
+5. Follow-up on missing replies? _Out of scope for the MVP._
+
+## 9. Decided in milestone specs, not here
+
+These are mechanics, not policy. Each is settled in the spec for the milestone that builds it, within the rules above: the PO number pattern; the UoM alias table; the quote-removal method and its uncertainty signals; forward detection; the patterns for the uncovered-value scan; PDF text extraction; the plant time zone; the extraction prompt and schema details; reason code wording; the eval case list and scoring of line references.

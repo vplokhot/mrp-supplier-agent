@@ -1,0 +1,18 @@
+# dependencies and build output
+node_modules/
+dist/
+*.tsbuildinfo
+coverage/
+
+# local data
+*.sqlite
+*.sqlite-*
+data/
+
+# secrets: ignore every env file except the template
+.env
+.env.*
+!.env.example
+
+# OS and editor noise
+.DS_Store

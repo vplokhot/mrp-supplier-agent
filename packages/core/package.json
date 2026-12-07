@@ -1,0 +1,16 @@
+{
+  "name": "@mrp/core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@mrp/adapters": "workspace:^",
+    "@mrp/schemas": "workspace:^"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  }
+}

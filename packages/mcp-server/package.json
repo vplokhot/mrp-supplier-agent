@@ -1,0 +1,16 @@
+{
+  "name": "@mrp/mcp-server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@mrp/core": "workspace:^",
+    "@mrp/schemas": "workspace:^"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "rootDir": "src", "outDir": "dist" },
+  "include": ["src"],
+  "references": [
+    { "path": "../../packages/schemas" },
+    { "path": "../../packages/adapters" },
+    { "path": "../../packages/mrp-mock" },
+    { "path": "../../packages/core" },
+    { "path": "../../packages/mcp-server" },
+    { "path": "../../packages/review-api" },
+    { "path": "../../packages/agent" }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "name": "@mrp/runner",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@mrp/adapters": "workspace:^",
+    "@mrp/agent": "workspace:^",
+    "@mrp/core": "workspace:^",
+    "@mrp/mcp-server": "workspace:^",
+    "@mrp/mrp-mock": "workspace:^",
+    "@mrp/review-api": "workspace:^",
+    "@mrp/schemas": "workspace:^"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  }
+}

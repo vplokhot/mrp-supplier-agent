@@ -15,4 +15,4 @@ data/
 !.env.example
 
 # OS and editor noise
-.DS_Store
+.DS_StoreCLAUDE.local.md

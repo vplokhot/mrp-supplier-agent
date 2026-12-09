@@ -16,3 +16,4 @@ data/
 
 # OS and editor noise
 .DS_StoreCLAUDE.local.md
+.claude/settings.local.json

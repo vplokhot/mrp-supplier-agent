@@ -15,7 +15,9 @@ updates, and escalates everything else to a human buyer.
 - `pnpm check`: the definition of done (format, typecheck, lint, tests).
   It must pass before you report a task as complete.
 - `pnpm test`, `pnpm lint`, `pnpm typecheck`, `pnpm format`
-- One package: `pnpm --filter @mrp/<name> <script>`
+- One package's tests: `pnpm exec vitest run packages/<name>`
+  (packages have no test script of their own, so `pnpm --filter … test`
+  runs nothing and still reports success)
 
 ## Layout
 
@@ -30,8 +32,10 @@ updates, and escalates everything else to a human buyer.
 - Validate all external data and all model output with zod at the boundary.
 - Money is integer cents. Business dates are `YYYY-MM-DD`; event times are
   ISO 8601 with offset.
-- Tests sit next to the code as `*.test.ts` and are named after the rule or
-  acceptance criterion they cover, e.g. `it("R7: escalates a price change", …)`.
+- Tests sit next to the code as `*.test.ts` and are named after the behavior
+  they check, or a rule id from `docs/mvp.md`, e.g.
+  `it("R7: escalates a price change", …)`. Never invent ids that don't
+  exist in the docs or a task file.
 - Conventional commit messages; one task per commit.
 
 ## Never
@@ -42,6 +46,14 @@ updates, and escalates everything else to a human buyer.
 - Edit `.env*`, `.github/workflows/`, `.claude/settings.json`, or
   `pnpm-lock.yaml` by hand.
 - Push to `main` or merge pull requests.
+
+## Working with subagents
+
+- In the main session, delegate: test changes go to `test-writer`, source
+  changes to `implementer`, reviews to `code-reviewer`. Don't make those
+  edits yourself.
+- Before a review, stage the changes (`git add <files>`) so new files appear
+  in `git diff --staged`.
 
 ## When unsure
 

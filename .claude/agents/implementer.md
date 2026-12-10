@@ -4,7 +4,6 @@ description: Implements code to make an agreed set of failing tests pass. Use af
 tools: Read, Grep, Glob, Write, Edit, Bash
 model: sonnet
 maxTurns: 60
-background: false
 hooks:
   Stop:
     - hooks:

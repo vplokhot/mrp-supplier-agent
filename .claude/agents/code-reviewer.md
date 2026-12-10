@@ -3,7 +3,6 @@ name: code-reviewer
 description: Read-only review of the current diff against the task and the docs. Use after implementation passes pnpm check and before committing.
 tools: Read, Grep, Glob, Bash
 model: opus
-background: false
 maxTurns: 30
 ---
 

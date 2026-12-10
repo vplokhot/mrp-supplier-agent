@@ -3,7 +3,6 @@ name: test-writer
 description: Writes failing Vitest tests for an agreed task before any implementation exists. Use when acceptance criteria are settled and implementation has not started.
 tools: Read, Grep, Glob, Write, Edit, Bash
 model: sonnet
-background: false
 maxTurns: 40
 ---
 

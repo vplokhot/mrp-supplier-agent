@@ -6,7 +6,10 @@ function isLeapYear(year: number): boolean {
   return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
 }
 
-/** True only for real calendar dates in strict `YYYY-MM-DD` form. */
+/**
+ * True only for real calendar dates in strict ASCII `YYYY-MM-DD` form, with
+ * year in the range 0001-9999.
+ */
 export function isIsoDate(value: string): boolean {
   if (!SHAPE.test(value)) return false;
 
@@ -14,6 +17,7 @@ export function isIsoDate(value: string): boolean {
   const month = Number(value.slice(5, 7));
   const day = Number(value.slice(8, 10));
 
+  if (year < 1) return false;
   if (month < 1 || month > 12) return false;
 
   const monthLength =

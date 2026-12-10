@@ -3,7 +3,6 @@ name: rules-auditor
 description: Adversarial read-only audit of parsing, matching, rules, and the write core. Use whenever any of those change, before committing.
 tools: Read, Grep, Glob, Bash
 model: opus
-background: false
 maxTurns: 40
 ---
 

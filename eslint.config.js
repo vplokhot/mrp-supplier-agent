@@ -2,6 +2,7 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import js from "@eslint/js";
 import tseslint from "typescript-eslint";
 import prettier from "eslint-config-prettier";
+import globals from "globals";
 
 const restrict = (groups, message) => [
   "error",
@@ -65,7 +66,10 @@ export default defineConfig(
       ),
     },
   },
-
+  {
+    files: [".claude/hooks/**/*.mjs"],
+    languageOptions: { globals: globals.node },
+  },
   // Last: turn off any rule that would fight Prettier
   prettier,
 );

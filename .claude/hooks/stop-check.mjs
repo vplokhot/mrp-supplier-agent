@@ -8,16 +8,28 @@ const input = JSON.parse(readFileSync(0, "utf8"));
 if (input.stop_hook_active) process.exit(0);
 
 const root = process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
-let changed = "";
+let status = "";
 try {
-  changed = execFileSync("git", ["status", "--porcelain"], {
+  // -uall lists every untracked file. Without it, a new folder shows up as a
+  // single "dir/" entry and its files would be missed.
+  status = execFileSync("git", ["status", "--porcelain", "-uall"], {
     cwd: root,
     encoding: "utf8",
   });
 } catch {
-  process.exit(0);
+  process.exit(0); // not a git repository
 }
-if (!/\.(ts|tsx|mjs|js|json|ya?ml)$/m.test(changed)) process.exit(0);
+
+// Porcelain lines look like "XY path", or "XY old -> new" for renames.
+const changed = status
+  .split("\n")
+  .filter(Boolean)
+  .map((line) => line.slice(3).split(" -> ").pop() ?? "")
+  .filter((file) => /\.(ts|tsx|mjs|js|json|ya?ml)$/.test(file));
+
+// Nothing relevant changed, or only tests changed.
+if (changed.length === 0 || changed.every((file) => /\.test\.ts$/.test(file)))
+  process.exit(0);
 
 try {
   execFileSync("pnpm", ["check"], {

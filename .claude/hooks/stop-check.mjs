@@ -41,7 +41,9 @@ try {
   const out = `${err.stdout ?? ""}${err.stderr ?? ""}`.trim();
   process.stderr.write(
     "pnpm check is failing. Fix the cause before finishing. " +
-      "Do not weaken tests, rules, or lint config to make it pass; if you can't fix it, say so.\n\n" +
+      "Do not weaken tests, rules, or lint config to make it pass. " +
+      "If fixing it needs a decision from the user (scope, policy, or which agent " +
+      "does the work), stop and ask instead of proceeding. If you can't fix it, say so.\n\n" +
       `${out.slice(-5000)}\n`,
   );
   process.exit(2);

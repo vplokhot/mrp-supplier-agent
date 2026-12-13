@@ -20,6 +20,7 @@ Add `normalizeUom(value: string, aliases: UomAliases)` in `packages/core/src/par
 - C9: Given a near-miss that merely contains an alias (`kgx`, `each of 5`, `p cs`), when normalized, then the result is `null` (whole-string match only; no substring or fuzzy matching).
 - C10: Given the same input twice, when normalized, then the results are identical, and the function does no I/O and reads no clock or environment.
 - C11: Matching uses only the alias table passed in; the function contains no built-in unit list.
+- C12: Given an input containing any non-ASCII character (for example the Kelvin sign U+212A followed by `g`, which lowercases to `kg`), when normalized, then the result is `null`, even if a lowercase fold of it would match a table key.
 
 ## Out of scope
 
@@ -29,10 +30,12 @@ Add `normalizeUom(value: string, aliases: UomAliases)` in `packages/core/src/par
 
 ## Open questions
 
-- What does an unknown spelling return: `null`, `undefined`, or throw? (working assumption: `null`, so the caller must handle it and the safe default is escalate.)
-- Is the alias list in C1–C3 right? mvp.md only gives `pcs`, `ea`, `each`; the M and KG spellings are my guesses. (working assumption: as listed above, nothing broader; the list is settled in the milestone spec per mvp.md section 8.)
-- Should trailing punctuation (`pcs.`, `kg.`) or plural/internal-space variants be accepted? (working assumption: no; anything not exact after trim and case-fold is unknown and escalates.)
-- Where does the MVP default alias table live? (working assumption: a config module in `apps/runner` (the composition root), passed into core, with only `EA`, `M` and `KG` for now.)
+All resolved; see Decisions.
+
+- ~~What does an unknown spelling return?~~ Resolved: `null`.
+- ~~Is the alias list in C1–C3 right?~~ Resolved: as listed.
+- ~~Trailing punctuation, plural or internal-space variants?~~ Resolved: not accepted.
+- ~~Where does the MVP default alias table live?~~ Resolved: config module in `apps/runner`.
 
 ## Decisions
 
@@ -41,3 +44,4 @@ Add `normalizeUom(value: string, aliases: UomAliases)` in `packages/core/src/par
 - Alias lists as in C1–C3 (nothing broader).
 - No trailing punctuation, plural or internal-space variants beyond the listed aliases.
 - The MVP default alias table lives in a config module in `apps/runner`, passed into core, with only `EA`, `M` and `KG` for now.
+- Policy: `normalizeUom` accepts ASCII spellings only; any non-ASCII character returns `null` (C12), so Unicode case folding cannot map lookalikes onto an alias.

@@ -180,36 +180,40 @@ describe("normalizeUom", () => {
   // Non-ASCII input must never match, even where a lowercase fold or trim
   // would land on a table key. Escapes keep the offending characters visible.
   it.each([
-    ["Kelvin sign + g (lowercases to kg)", "Kg"],
-    ["Kelvin sign + ilograms (lowercases to kilograms)", "Kilograms"],
-    ["Kelvin sign + g with padding", "  Kg  "],
-    ["non-ASCII letter suffix", "pcsé"],
-    ["non-ASCII letter prefix", "éa"],
-    ["non-breaking space before", " pcs"],
-    ["non-breaking space after", "pcs "],
-    ["non-breaking space both sides", " each "],
-    ["full-width kg", "ｋｇ"],
-    ["full-width capital KG", "ＫＧ"],
-    ["zero-width space inside", "k​g"],
-    ["zero-width space after", "kg​"],
-    ["long s", "pcſ"],
-    ["Cyrillic lookalike e", "еa"],
-    ["ideographic space", "　m"],
+    ["Kelvin sign + g (lowercases to kg)", "\u212Ag"],
+    ["Kelvin sign + ilograms (lowercases to kilograms)", "\u212Ailograms"],
+    ["Kelvin sign + g with padding", "  \u212Ag  "],
+    ["non-ASCII letter suffix", "pcs\u00E9"],
+    ["non-ASCII letter prefix", "\u00E9a"],
+    ["non-breaking space before", "\u00A0pcs"],
+    ["non-breaking space after", "pcs\u00A0"],
+    ["non-breaking space both sides", "\u00A0each\u00A0"],
+    ["full-width kg", "\uFF4B\uFF47"],
+    ["full-width capital KG", "\uFF2B\uFF27"],
+    ["zero-width space inside", "k\u200Bg"],
+    ["zero-width space after", "kg\u200B"],
+    ["long s", "pc\u017F"],
+    ["Cyrillic lookalike e", "\u0435a"],
+    ["ideographic space", "\u3000m"],
+    ["astral mathematical bold k + g", "\u{1D424}g"],
+    ["astral emoji suffix", "kg\u{1F600}"],
   ])("C12: non-ASCII %s returns null", (_label, input) => {
     expect(normalizeUom(input, mvpAliases)).toBeNull();
   });
 
   it("C12: Kelvin sign + g returns null against a table containing kg", () => {
-    expect(normalizeUom("Kg", { kg: "KG" })).toBeNull();
+    expect(normalizeUom("\u212Ag", { kg: "KG" })).toBeNull();
     expect(normalizeUom("kg", { kg: "KG" })).toBe("KG");
   });
 
   it.each<[string, UomAliases]>([
-    ["pcsé", { pcsé: "EA" }],
-    ["éa", { éa: "EA" }],
-    [" pcs", { " pcs": "EA", pcs: "EA" }],
-    ["ｋｇ", { ｋｇ: "KG", kg: "KG" }],
-    ["Kg", { Kg: "KG", kg: "KG" }],
+    ["pcs\u00E9", { "pcs\u00E9": "EA" }],
+    ["\u00E9a", { "\u00E9a": "EA" }],
+    ["\u00A0pcs", { "\u00A0pcs": "EA", pcs: "EA" }],
+    ["\uFF4B\uFF47", { "\uFF4B\uFF47": "KG", kg: "KG" }],
+    ["\u212Ag", { "\u212Ag": "KG", kg: "KG" }],
+    ["\u{1D424}g", { "\u{1D424}g": "KG", kg: "KG" }],
+    ["kg\u{1F600}", { "kg\u{1F600}": "KG", kg: "KG" }],
   ])(
     "C12: non-ASCII %j returns null even if the table has that key",
     (input, table) => {

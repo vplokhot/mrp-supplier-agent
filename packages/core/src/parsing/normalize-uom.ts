@@ -17,7 +17,7 @@ export function normalizeUom(
   value: string,
   aliases: UomAliases,
 ): UomCode | null {
-  if (/[\u0080-￿]/.test(value)) return null;
+  if (/[\u0080-\uFFFF]/.test(value)) return null;
   const key = value.trim().toLowerCase();
   if (key === "") return null;
   return Object.hasOwn(aliases, key) ? (aliases[key] ?? null) : null;

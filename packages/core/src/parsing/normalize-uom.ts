@@ -1,4 +1,4 @@
-export type UomCode = "EA" | "M" | "KG";
+import type { UomCode } from "@mrp/schemas";
 
 /** Alias table, keyed by lowercase spelling. Supplied by the caller (R9). */
 export type UomAliases = Record<string, UomCode>;

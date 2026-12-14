@@ -12,6 +12,7 @@ Milestone M1 of [the roadmap](../roadmap.md). Rules are in [mvp.md](../mvp.md) s
 - **`other` reply type.** For invoices, price lists and the like. It always escalates.
 - **PO number format is configuration**, because it may change.
 - **Two PO numbers in one reply escalate** (R3).
+- **A bare number can identify the PO.** `12345` counts when it equals a PO of the sender's own supplier and is not inside a quoted price, quantity or date.
 - **A date with no year is ambiguous.**
 - **"Next Friday" is ambiguous**, because it can mean the coming Friday or the one after.
 
@@ -29,7 +30,7 @@ One `/task` and one commit each, in this order. The order keeps auto-apply last:
 | T4  | Dates                            | Quoted text and sent time to a date or "ambiguous"                                                             | §5 Dates   | T1          |
 | T5  | Prices and quantities            | Quoted text to integer cents, currency and price basis; to a decimal quantity and unit                         | R7, R8, R9 | T1          |
 | T6  | Field resolution                 | Extraction to parsed values: the field-level ambiguity list                                                    | R6         | T3–T5       |
-| T7  | PO references                    | Find PO numbers in text, in every configured spelling                                                          | R1, R3     | T1, Q5      |
+| T7  | PO references                    | Find PO numbers in text, in every configured spelling                                                          | R1, R3     | T1          |
 | T8  | Uncovered-value scan             | Values in the new message or attachment text that no quote covers                                              | R6         | T4, T5, T7  |
 | T9  | Matching                         | Sender to supplier; reply to PO line                                                                           | R2, R3     | T7          |
 | T10 | Rules: routing                   | Engine skeleton with R15 as the default, then set-aside, sender, line, pending item, age                       | R1–R5, R15 | T2, T9      |
@@ -49,12 +50,14 @@ Suppliers do not copy our format: `PO 12345`, `PO#12345`, `P.O. 12345`, or just 
 
 **Configuration:** the shape of the number (now 5 digits), the labels that introduce it (`PO`, `P.O.`, `Purchase Order`), and the canonical form (`PO-12345`). More than one format can be listed, for a changeover period when old and new numbers are both open. Defaults live in `apps/runner`.
 
-| Kind     | Looks like                                                                                                                 | Blocks set-aside (R1) | Identifies a PO (R3)   |
-| -------- | -------------------------------------------------------------------------------------------------------------------------- | --------------------- | ---------------------- |
-| Labelled | A label, then optional `#`, `-`, `:`, `No.` or `number`, then the number. Any case, with or without spaces.                | Yes                   | Yes                    |
-| Bare     | The number alone, not part of a longer run of digits. A suffix such as `12345-1` still counts. Prices and decimals do not. | Yes                   | Only as proposed in Q5 |
+| Kind     | Looks like                                                                                                                 | Blocks set-aside (R1) | Identifies a PO (R3)  |
+| -------- | -------------------------------------------------------------------------------------------------------------------------- | --------------------- | --------------------- |
+| Labelled | A label, then optional `#`, `-`, `:`, `No.` or `number`, then the number. Any case, with or without spaces.                | Yes                   | Yes                   |
+| Bare     | The number alone, not part of a longer run of digits. A suffix such as `12345-1` still counts. Prices and decimals do not. | Yes                   | If it matches (below) |
 
 - **Counting.** Two different PO numbers escalate. The same PO written two ways counts once. A labelled number counts even if no such PO exists.
+- **When a bare number identifies a PO.** It equals a PO number of the sender's own supplier, open or closed, and is not inside a quoted price, quantity or date. Otherwise it is not counted: it only blocks set-aside, and a reply with no other reference escalates under R3.
+- **Contract (T1).** `Reply.foundPoNumbers` records each number with its kind, labelled or bare, so matching can treat them differently.
 - **Line.** The one PO must belong to the sender's supplier, and the line is its sole active line, or the one the quoted line number names.
 - **Cost.** A US ZIP code or other 5-digit number will keep an irrelevant reply from being set aside, so it goes to review. That is the safe direction; measure it with evals.
 
@@ -67,11 +70,6 @@ Suppliers do not copy our format: `PO 12345`, `PO#12345`, `P.O. 12345`, or just 
 - **Number formats.** `,` groups thousands and `.` is the decimal point. Anything else, such as `1.000,50`, is ambiguous.
 - **Uncovered values.** Deliberately broad to start: every number, every date form, relative date phrases ("next week", "end of month", "tomorrow"), and number words from "two" up, plus "dozen" and "half". A value is not uncovered if a quote includes it or if it equals a value the line already has (mvp.md §5). The reference that identified the PO and the quoted line reference are not counted as values. Phone numbers and addresses will therefore escalate; narrow this from eval results, not in advance.
 - **Reason wording.** One sentence: rule id, what differs, the stated value and the line's value. Example: `R7: unit price differs: stated 13.00 CAD, line 12.50 CAD.` Quotes of reply text are never copied into the reason.
-
-## Open question
-
-**Q5. Can a bare number identify the PO?** (blocks T7)
-_Proposed:_ yes, but only when it equals a PO of the sender's own supplier, and it is not inside a quoted price, quantity or date. Otherwise it only blocks set-aside, and the reply escalates under R3. The alternative is to escalate every reply that has no labelled PO number: safer, but a plain "12345 confirmed" would always need the buyer.
 
 ## Carried forward
 

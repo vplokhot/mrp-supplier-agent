@@ -205,3 +205,75 @@ export const AuditEntrySchema = z
     { error: "before and after are set exactly when poLineId is set" },
   );
 export type AuditEntry = z.infer<typeof AuditEntrySchema>;
+
+export * from "./extraction.js";
+
+// What the rules engine returns (architecture.md, section 5).
+
+export const OutcomeSchema = z.enum([
+  "auto_apply",
+  "acknowledge",
+  "escalate",
+  "set_aside",
+]);
+export type Outcome = z.infer<typeof OutcomeSchema>;
+
+const allowedPairs = new Set<string>([
+  "set_aside:R1",
+  "auto_apply:R13",
+  "auto_apply:R14",
+  "acknowledge:R14",
+  ...[
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9",
+    "R10",
+    "R11",
+    "R12",
+    "R15",
+  ].map((rule) => `escalate:${rule}`),
+]);
+const escalationsWithChange = new Set<string>([
+  "R7",
+  "R8",
+  "R9",
+  "R10",
+  "R11",
+  "R12",
+]);
+
+export const DecisionSchema = z
+  .strictObject({
+    outcome: OutcomeSchema,
+    ruleId: RuleIdSchema,
+    reason: z.string().min(1),
+    proposedChange: ProposedChangeSchema.nullable(),
+  })
+  .refine((d) => allowedPairs.has(`${d.outcome}:${d.ruleId}`), {
+    error: "this outcome cannot come from this rule",
+  })
+  .refine(
+    (d) => {
+      const change = d.proposedChange;
+      if (d.outcome === "auto_apply") {
+        return (
+          change !== null &&
+          Object.entries(change).every(
+            ([key, value]) => key === "promisedDate" || value === undefined,
+          ) &&
+          change.promisedDate !== undefined
+        );
+      }
+      if (d.outcome === "escalate") {
+        return change === null || escalationsWithChange.has(d.ruleId);
+      }
+      return change === null;
+    },
+    { error: "proposedChange does not fit this outcome and rule" },
+  );
+export type Decision = z.infer<typeof DecisionSchema>;

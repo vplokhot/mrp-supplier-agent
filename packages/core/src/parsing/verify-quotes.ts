@@ -30,7 +30,7 @@ const FIELD_NAMES = [
   "shipDate",
 ] as const;
 
-const normalize = (value: string): string =>
+export const normalize = (value: string): string =>
   value.normalize("NFC").replace(/\p{White_Space}+/gu, " ");
 
 const WORD_CHAR = /^[\p{L}\p{N}]$/u;
@@ -76,7 +76,11 @@ function after(text: string, index: number): Neighbour | undefined {
 const visibleChars = (quote: string): string[] =>
   Array.from(quote).filter((char) => !FORMAT_CHAR.test(char));
 
-function startsMidToken(text: string, start: number, quote: string): boolean {
+export function startsMidToken(
+  text: string,
+  start: number,
+  quote: string,
+): boolean {
   const [first = "", second = ""] = visibleChars(quote);
   const prev = before(text, start);
   if (prev === undefined) return false;
@@ -92,7 +96,11 @@ function startsMidToken(text: string, start: number, quote: string): boolean {
   return false;
 }
 
-function endsMidToken(text: string, end: number, quote: string): boolean {
+export function endsMidToken(
+  text: string,
+  end: number,
+  quote: string,
+): boolean {
   const chars = visibleChars(quote);
   const last = chars.at(-1) ?? "";
   const secondLast = chars.at(-2) ?? "";

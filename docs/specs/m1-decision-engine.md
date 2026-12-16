@@ -73,6 +73,7 @@ Suppliers do not copy our format: `PO 12345`, `PO#12345`, `P.O. 12345`, or just 
 
 ## Carried forward
 
+- **T5 follow-up:** `parsePrice` resolves a price with a currency marker glued to the end (`12.50US$`, `12.50C$`) while `parseCurrency` calls the same text ambiguous. T6 escalates on the disagreement. Align the two parsers in a small follow-up.
 - **T6:** the word after a price basis is a wildcard in `parsePrice` (`$12.50/approx` resolves to 1250), so T6 must run `parsePriceBasis` on the price quote as well as on the basis field's quote. Currency and quantity quotes that name an unknown unit (`500k`, `5 thousand`) rely on R9 escalating unknown units.
 - **T4b:** date-phrase hardening before T6, listed in [dates](../tasks/dates.md) under "Review round 4". Two groups need a user decision first: negation and exclusion words, and week-start forms.
 - **M2:** setting `lastAppliedReplyAt` on acknowledge changes no line value, so M2 must say whether it increments `version`.

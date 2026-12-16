@@ -73,6 +73,9 @@ Suppliers do not copy our format: `PO 12345`, `PO#12345`, `P.O. 12345`, or just 
 
 ## Carried forward
 
+- **T8, to T9:** `findPoNumbers` returns canonical numbers, not the text as written, but `findUncoveredValues` needs that text in `ignoredTexts` to keep the PO reference from counting as a value. T9 may need a small T7 follow-up that returns spans.
+- **T8, schema cap (T2):** the quote search is linear per quote, but total time still grows with text length times the number of distinct quotes, and a quote of about 250 characters or more makes the presence check (`indexOf`, also in `verifyQuotes`) slow on near-match text (about 100 ms for 2,000 characters). Cap the extraction schema: about 10 quotes per field, about 50 quote strings per extraction, about 300 characters per quote. Raise with the extraction prompt and T11; a cap would also let the scan be simplified.
+- **T8, two-digit years:** `15 March 27 units` reads the `27` as the year, so a quantity can be hidden when the date equals a line date. Check against the evals.
 - **T5 follow-up:** `parsePrice` resolves a price with a currency marker glued to the end (`12.50US$`, `12.50C$`) while `parseCurrency` calls the same text ambiguous. T6 escalates on the disagreement. Align the two parsers in a small follow-up.
 - **T6:** the word after a price basis is a wildcard in `parsePrice` (`$12.50/approx` resolves to 1250), so T6 must run `parsePriceBasis` on the price quote as well as on the basis field's quote. Currency and quantity quotes that name an unknown unit (`500k`, `5 thousand`) rely on R9 escalating unknown units.
 - **T4b:** date-phrase hardening before T6, listed in [dates](../tasks/dates.md) under "Review round 4". Two groups need a user decision first: negation and exclusion words, and week-start forms.

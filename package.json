@@ -15,7 +15,8 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "check": "pnpm format:check && pnpm typecheck && pnpm lint && vitest run"
+    "check": "pnpm format:check && pnpm typecheck && pnpm lint && vitest run",
+    "ship": "bash scripts/ship.sh"
   },
   "keywords": [],
   "author": "",

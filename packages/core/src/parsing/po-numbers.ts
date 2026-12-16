@@ -44,6 +44,8 @@ const fold = (c: string): string =>
     ? String.fromCharCode(c.charCodeAt(0) + 32)
     : c;
 
+const DIGIT = new RegExp("\\p{Nd}", "u");
+
 function validate(formats: readonly PoFormat[]): void {
   if (formats.length === 0) {
     throw new RangeError("formats must not be empty");
@@ -64,6 +66,9 @@ function validate(formats: readonly PoFormat[]): void {
     }
     if (f.canonicalPrefix.length === 0) {
       throw new RangeError("canonicalPrefix must not be empty");
+    }
+    if (DIGIT.test(f.canonicalPrefix)) {
+      throw new RangeError("canonicalPrefix must not contain a digit");
     }
   }
 }

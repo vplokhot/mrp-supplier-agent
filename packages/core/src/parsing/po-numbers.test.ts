@@ -512,3 +512,35 @@ describe("C18: labels with edge whitespace are invalid", () => {
     ).toEqual([]);
   });
 });
+
+describe("C22: canonicalPrefix must not contain a digit", () => {
+  const ARABIC_INDIC_ONE = String.fromCharCode(0x0661);
+  const FULLWIDTH_TWO = String.fromCharCode(0xff12);
+  const DEVANAGARI_SIX = String.fromCharCode(0x096c);
+  const bad: [string, string][] = [
+    ["ASCII digit at the end", "PO2-"],
+    ["ASCII digit in the middle", "PO26-"],
+    ["ASCII digit at the start", "2PO-"],
+    ["digits only", "26"],
+    ["Arabic-Indic digit", `PO${ARABIC_INDIC_ONE}-`],
+    ["fullwidth digit", `PO${FULLWIDTH_TWO}-`],
+    ["Devanagari digit", `${DEVANAGARI_SIX}PO-`],
+  ];
+  it.each(bad)("C22: %s throws RangeError", (_name, canonicalPrefix) => {
+    const formats: PoFormat[] = [{ ...F5, canonicalPrefix }];
+    expect(() => findPoNumbers("PO 12345", formats)).toThrow(RangeError);
+    expect(() => findPoNumbers("", formats)).toThrow(RangeError);
+  });
+  it("C22: a digit in the second format's prefix throws", () => {
+    const formats: PoFormat[] = [F5, { ...F6, canonicalPrefix: "P6-" }];
+    expect(() => findPoNumbers("PO 12345", formats)).toThrow(RangeError);
+  });
+  it.each(["PO-", "P-", "ORDER_", "x", "PO "])(
+    "C22: digit-free prefix %j still works",
+    (canonicalPrefix) => {
+      expect(findPoNumbers("PO 12345", [{ ...F5, canonicalPrefix }])).toEqual([
+        { number: `${canonicalPrefix}12345`, kind: "labelled" },
+      ]);
+    },
+  );
+});

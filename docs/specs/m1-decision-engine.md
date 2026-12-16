@@ -68,7 +68,7 @@ Suppliers do not copy our format: `PO 12345`, `PO#12345`, `P.O. 12345`, or just 
 - **Threshold.** 3 calendar days (mvp.md R12).
 - **Currency.** `CAD`, `CA$` and `C$` mean CAD; `US$` and `USD` and other codes are not CAD. A bare `$` states no currency.
 - **Number formats.** `,` groups thousands and `.` is the decimal point. Anything else, such as `1.000,50`, is ambiguous.
-- **Uncovered values.** Deliberately broad to start: every number, every date form, relative date phrases ("next week", "end of month", "tomorrow"), and number words from "two" up, plus "dozen" and "half". A value is not uncovered if a quote includes it or if it equals a value the line already has (mvp.md §5). The reference that identified the PO and the quoted line reference are not counted as values. Phone numbers and addresses will therefore escalate; narrow this from eval results, not in advance.
+- **Uncovered values.** Deliberately broad to start: every number, every date form, relative date phrases ("next week", "end of month", "tomorrow"), and number words from "two" up, plus "dozen" and "half". A value is covered only if it is the value parsed from the quote of its own field, or equals a value the line already has (mvp.md §5). A quote holding more than one value of the type its field expects makes that field ambiguous. The reference that identified the PO and the quoted line reference are not counted as values. Phone numbers and addresses will therefore escalate; narrow this from eval results, not in advance.
 - **Reason wording.** One sentence: rule id, what differs, the stated value and the line's value. Example: `R7: unit price differs: stated 13.00 CAD, line 12.50 CAD.` Quotes of reply text are never copied into the reason.
 
 ## Carried forward

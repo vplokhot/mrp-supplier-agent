@@ -26,6 +26,15 @@ const CURRENCY = new Set([
 // All scanning is a single left-to-right pass with no backtracking: whitespace
 // runs are consumed greedily and the next token never matches whitespace.
 
+const SEPARATORS = new Set([
+  "#",
+  ":",
+  "-",
+  "/",
+  String.fromCharCode(8211),
+  String.fromCharCode(8212),
+]);
+
 const isWs = (c: string): boolean => /^\s$/.test(c);
 const isDigit = (c: string): boolean => c.length === 1 && c >= "0" && c <= "9";
 const isLetter = (c: string): boolean => /^[A-Za-z]$/.test(c);
@@ -47,8 +56,10 @@ function validate(formats: readonly PoFormat[]): void {
       throw new RangeError("labels must not be empty");
     }
     for (const label of f.labels) {
-      if (/^\s*$/.test(label)) {
-        throw new RangeError("a label must not be empty or only whitespace");
+      if (label.length === 0 || /^\s|\s$/.test(label)) {
+        throw new RangeError(
+          "a label must not be empty or start or end with whitespace",
+        );
       }
     }
     if (f.canonicalPrefix.length === 0) {
@@ -92,16 +103,16 @@ function matchLabel(text: string, i: number, tokens: Token[]): number {
   return p;
 }
 
-/** End index of an optional "no", "no." or "number" word at `q`, or -1. */
+/** End index of an optional "number", "num", "nr" or "no" word (the short ones may end in a dot) at `q`, or -1. */
 function matchNoWord(text: string, q: number): number {
-  for (const word of ["number", "no"]) {
+  for (const word of ["number", "num", "nr", "no"]) {
     let p = q;
     for (const ch of word) {
       if (fold(text.charAt(p)) !== ch) break;
       p++;
     }
     if (p - q === word.length && !isLetter(text.charAt(p))) {
-      return word === "no" && text.charAt(p) === "." ? p + 1 : p;
+      return word !== "number" && text.charAt(p) === "." ? p + 1 : p;
     }
   }
   return -1;
@@ -112,8 +123,7 @@ function numberAfterLabel(text: string, p: number): number {
   let q = skipWs(text, p);
   const wordEnd = matchNoWord(text, q);
   if (wordEnd >= 0) q = skipWs(text, wordEnd);
-  const c = text.charAt(q);
-  if (c === "#" || c === ":" || c === "-") q = skipWs(text, q + 1);
+  while (SEPARATORS.has(text.charAt(q)) || isWs(text.charAt(q))) q++;
   return isDigit(text.charAt(q)) ? q : -1;
 }
 

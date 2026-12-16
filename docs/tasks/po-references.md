@@ -60,3 +60,13 @@ Each result element must satisfy the `Reply.foundPoNumbers` element schema. Like
 ## Decisions
 
 All six working assumptions approved by the user ("approved"), together with C1 to C15 as written.
+
+## Review round 1: follow-up (approved by the user: "approved, do the follow-up on this branch")
+
+`code-reviewer` approved with no blocking findings and two suggestions, both taken on this branch as a second commit.
+
+- C16: After a label, the separator is one or more of `#`, `:`, `-`, `/`, the en dash and the em dash, in any order, with optional whitespace between and around them, and optionally after the word of C1. `PO#: 12345`, `PO #: 12345`, `PO - 12345`, the en dash and em dash spellings (`PO <en dash> 12345`, `PO<em dash>12345`), `PO/12345` and `PO:- 12345` give `[{PO-12345, labelled}]`. A full stop alone is not a separator: `PO.12345` and `Re our PO. 12345 shipped` keep the number bare. (`P.O 12345` is a label spelling for configuration, not a separator.)
+- C17: The word between label and separator may be `no`, `no.`, `number`, `nr`, `nr.`, `num` or `num.`, in any case (`PO Nr. 12345`, `PO num 12345`, `PO num. #12345`), only when the next character is not a letter (`PO nothing 12345`, `PO numbers 12345` stay unlabelled and the number is bare).
+- C18: A label that starts or ends with whitespace is invalid: `findPoNumbers` throws `RangeError`, even on empty text. (Today `" PO"` is accepted and the scan is quadratic on long runs of spaces.) A C14 test on a text of 200,000 spaces with a configured label `"PO"` stays linear.
+- Dash characters in tests and source are built with `String.fromCharCode` (no raw non-ASCII).
+- Unchanged: C1 to C15 and the six approved assumptions.

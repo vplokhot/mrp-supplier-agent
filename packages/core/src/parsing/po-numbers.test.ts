@@ -415,3 +415,100 @@ describe("C15: results satisfy the Reply foundPoNumbers schema", () => {
     );
   });
 });
+
+const EN = String.fromCharCode(8211);
+const EM = String.fromCharCode(8212);
+
+describe("C16: separators after a label", () => {
+  table(
+    [
+      "PO#: 12345",
+      "PO #: 12345",
+      "PO/12345",
+      "PO / 12345",
+      "PO:- 12345",
+      "PO - 12345",
+      `PO ${EN} 12345`,
+      `PO${EN}12345`,
+      `PO ${EM} 12345`,
+      `PO${EM}12345`,
+      "PO#-12345",
+      "PO -: 12345",
+      "PO #/ 12345",
+      "PO # : - 12345",
+      `PO:${EN}${EM}/#-12345`,
+      `PO \t ${EN} \n ${EM} 12345`,
+      "PO number: 12345",
+      "PO No.: 12345",
+      "PO Nr. - 12345",
+      "P.O.#: 12345",
+      "Purchase Order #: 12345",
+    ].map((t) => [t, [lab("12345")]]),
+  );
+  table([
+    ["PO.12345", [bare("12345")]],
+    ["Re our PO. 12345 shipped", [bare("12345")]],
+    ["PO. 12345", [bare("12345")]],
+    ["PO.#12345", [bare("12345")]],
+    ["PO:.12345", [bare("12345")]],
+  ]);
+});
+
+describe("C17: the word between label and separator", () => {
+  table(
+    [
+      "PO Nr. 12345",
+      "PO num 12345",
+      "PO num. #12345",
+      "PO NR 12345",
+      "PO No. 12345",
+      "PO number: 12345",
+      "PO NUM. 12345",
+      "PO nr 12345",
+      "PO Number #12345",
+      "PO nr.: 12345",
+      "PO num.-12345",
+      "PO no#12345",
+    ].map((t) => [t, [lab("12345")]]),
+  );
+  table([
+    ["PO nothing 12345", [bare("12345")]],
+    ["PO numbers 12345", [bare("12345")]],
+    ["PO nrx 12345", [bare("12345")]],
+    ["PO nox 12345", [bare("12345")]],
+    ["PO numx 12345", [bare("12345")]],
+    ["PO number1 12345", [bare("12345")]],
+  ]);
+});
+
+describe("C18: labels with edge whitespace are invalid", () => {
+  const badLabels = [
+    " PO",
+    "PO ",
+    "\tPO",
+    "PO\t",
+    "\nPO",
+    "PO\n",
+    " PO ",
+    "  ",
+  ];
+  const withLabel = (label: string): PoFormat[] => [{ ...F5, labels: [label] }];
+  it.each(badLabels)("C18: label %j throws on empty text", (label) => {
+    expect(() => findPoNumbers("", withLabel(label))).toThrow(RangeError);
+  });
+  it.each(badLabels)("C18: label %j throws on non-empty text", (label) => {
+    expect(() => findPoNumbers("PO 12345", withLabel(label))).toThrow(
+      RangeError,
+    );
+  });
+  it("C18: one bad label among good ones throws", () => {
+    expect(() =>
+      findPoNumbers("PO 12345", [{ ...F5, labels: ["PO", " P.O."] }]),
+    ).toThrow(RangeError);
+  });
+  it("C18: 200,000 spaces with label PO stays linear", () => {
+    expect(
+      findPoNumbers(" ".repeat(200_000), [{ ...F5, labels: ["PO"] }]),
+    ).toEqual([]);
+  });
+});

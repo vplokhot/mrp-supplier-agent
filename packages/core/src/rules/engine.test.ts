@@ -1,4 +1,4 @@
-import type { PoLine, Reply } from "@mrp/schemas";
+import type { PoLine } from "@mrp/schemas";
 import {
   DecisionSchema,
   type Decision,
@@ -33,12 +33,16 @@ const line = (over: Partial<PoLine> = {}): PoLine => ({
   ...over,
 });
 
+const NS = { state: "not_stated" } as const;
+
 // A clean matched input. Later tasks add fields here only.
 export const cleanInput = (over: Partial<RulesInput> = {}): RulesInput => ({
   reply: {
     sentAt: "2027-02-01T10:00:00Z",
     foundPoNumbers: [{ number: "PO-12345", kind: "labelled" }],
-  } satisfies { sentAt: string; foundPoNumbers: Reply["foundPoNumbers"] },
+    forwarded: false,
+    quoteRemoval: "clean",
+  } satisfies RulesInput["reply"],
   extraction: { replyType: "confirmation" } satisfies Pick<
     ReplyExtraction,
     "replyType"
@@ -49,6 +53,19 @@ export const cleanInput = (over: Partial<RulesInput> = {}): RulesInput => ({
     via: "address",
   } satisfies SenderMatch,
   poMatch: { status: "matched", line: line() } satisfies PoLineMatch,
+  resolved: {
+    lineRef: NS,
+    quantity: NS,
+    uom: NS,
+    unitPrice: NS,
+    currency: NS,
+    priceBasis: NS,
+    promisedDate: NS,
+    shipDate: NS,
+    deliverySplits: [],
+    ambiguities: [],
+  },
+  uncovered: [],
   hasPendingItem: false,
   ...over,
 });

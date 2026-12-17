@@ -30,10 +30,16 @@ const line = (over: Partial<PoLine> = {}): PoLine => ({
 });
 
 // A clean matched input. Later tasks add fields here only.
+const NS = { state: "not_stated" } as const;
+
+const BASE_REPLY = { forwarded: false, quoteRemoval: "clean" } as const;
+
 const cleanInput = (over: Partial<RulesInput> = {}): RulesInput => ({
   reply: {
     sentAt: "2027-02-01T10:00:00Z",
     foundPoNumbers: [{ number: "PO-12345", kind: "labelled" }],
+    forwarded: false,
+    quoteRemoval: "clean",
   },
   extraction: { replyType: "confirmation" },
   senderMatch: {
@@ -42,6 +48,19 @@ const cleanInput = (over: Partial<RulesInput> = {}): RulesInput => ({
     via: "address",
   },
   poMatch: { status: "matched", line: line() },
+  resolved: {
+    lineRef: NS,
+    quantity: NS,
+    uom: NS,
+    unitPrice: NS,
+    currency: NS,
+    priceBasis: NS,
+    promisedDate: NS,
+    shipDate: NS,
+    deliverySplits: [],
+    ambiguities: [],
+  },
+  uncovered: [],
   hasPendingItem: false,
   ...over,
 });
@@ -89,7 +108,11 @@ describe("routingRules", () => {
     it("C5: sets aside an irrelevant reply with no PO number", () => {
       const input = cleanInput({
         extraction: withType("irrelevant"),
-        reply: { sentAt: "2027-02-01T10:00:00Z", foundPoNumbers: [] },
+        reply: {
+          ...BASE_REPLY,
+          sentAt: "2027-02-01T10:00:00Z",
+          foundPoNumbers: [],
+        },
       });
       expect(decide(input, routingRules)).toEqual({
         outcome: "set_aside",
@@ -102,7 +125,11 @@ describe("routingRules", () => {
     it("C5: R1 comes before the sender check", () => {
       const input = cleanInput({
         extraction: withType("irrelevant"),
-        reply: { sentAt: "2027-02-01T10:00:00Z", foundPoNumbers: [] },
+        reply: {
+          ...BASE_REPLY,
+          sentAt: "2027-02-01T10:00:00Z",
+          foundPoNumbers: [],
+        },
         senderMatch: { status: "unmatched", reason: "no_supplier" },
         poMatch: null,
       });
@@ -115,7 +142,11 @@ describe("routingRules", () => {
     ])("C5: a %s PO number stops R1", (_n, found) => {
       const input = cleanInput({
         extraction: withType("irrelevant"),
-        reply: { sentAt: "2027-02-01T10:00:00Z", foundPoNumbers: [found] },
+        reply: {
+          ...BASE_REPLY,
+          sentAt: "2027-02-01T10:00:00Z",
+          foundPoNumbers: [found],
+        },
       });
       expect(decide(input, routingRules).ruleId).not.toBe("R1");
     });
@@ -125,7 +156,11 @@ describe("routingRules", () => {
       (replyType) => {
         const input = cleanInput({
           extraction: withType(replyType),
-          reply: { sentAt: "2027-02-01T10:00:00Z", foundPoNumbers: [] },
+          reply: {
+            ...BASE_REPLY,
+            sentAt: "2027-02-01T10:00:00Z",
+            foundPoNumbers: [],
+          },
           poMatch: unmatchedPo("no_po_number"),
         });
         const d = decide(input, routingRules);
@@ -256,6 +291,7 @@ describe("routingRules", () => {
       (_n, sentAt, last) => {
         const input = cleanInput({
           reply: {
+            ...BASE_REPLY,
             sentAt,
             foundPoNumbers: [{ number: "PO-12345", kind: "labelled" }],
           },
@@ -290,6 +326,7 @@ describe("routingRules", () => {
     ])("C9: does not fire when not before (%s)", (_n, sentAt, last) => {
       const input = cleanInput({
         reply: {
+          ...BASE_REPLY,
           sentAt,
           foundPoNumbers: [{ number: "PO-12345", kind: "labelled" }],
         },
@@ -311,7 +348,11 @@ describe("routingRules", () => {
     it("C10: R1 beats R2, R3, R4 and R5", () => {
       const input = cleanInput({
         extraction: withType("irrelevant"),
-        reply: { sentAt: "2027-02-01T10:00:00Z", foundPoNumbers: [] },
+        reply: {
+          ...BASE_REPLY,
+          sentAt: "2027-02-01T10:00:00Z",
+          foundPoNumbers: [],
+        },
         senderMatch: { status: "ambiguous", supplierIds: ["a", "b"] },
         poMatch: null,
         hasPendingItem: true,
@@ -366,6 +407,7 @@ describe("routingRules", () => {
     ])("C11: invalid %s throws RangeError (%s / %s)", (_f, sentAt, last) => {
       const input = cleanInput({
         reply: {
+          ...BASE_REPLY,
           sentAt,
           foundPoNumbers: [{ number: "PO-12345", kind: "labelled" }],
         },
@@ -412,7 +454,11 @@ describe("routingRules", () => {
                   extraction: withType(replyType),
                   senderMatch,
                   poMatch: senderMatch.status === "matched" ? poMatch : null,
-                  reply: { sentAt: "2027-02-01T10:00:00Z", foundPoNumbers },
+                  reply: {
+                    ...BASE_REPLY,
+                    sentAt: "2027-02-01T10:00:00Z",
+                    foundPoNumbers,
+                  },
                   hasPendingItem,
                 }),
               );
@@ -471,7 +517,11 @@ describe("routingRules", () => {
       const inputs: RulesInput[] = [
         cleanInput({
           extraction: withType("irrelevant"),
-          reply: { sentAt: "2027-02-01T10:00:00Z", foundPoNumbers: [] },
+          reply: {
+            ...BASE_REPLY,
+            sentAt: "2027-02-01T10:00:00Z",
+            foundPoNumbers: [],
+          },
         }),
         cleanInput({
           senderMatch: {
@@ -487,6 +537,7 @@ describe("routingRules", () => {
         cleanInput({ hasPendingItem: true }),
         cleanInput({
           reply: {
+            ...BASE_REPLY,
             sentAt: "2027-02-01T10:00:00Z",
             foundPoNumbers: [{ number: secret, kind: "labelled" }],
           },

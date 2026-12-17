@@ -43,9 +43,13 @@ export const cleanInput = (over: Partial<RulesInput> = {}): RulesInput => ({
     forwarded: false,
     quoteRemoval: "clean",
   } satisfies RulesInput["reply"],
-  extraction: { replyType: "confirmation" } satisfies Pick<
+  extraction: {
+    replyType: "confirmation",
+    replyTypeQuote: "quote",
+    acceptanceQuote: null,
+  } satisfies Pick<
     ReplyExtraction,
-    "replyType"
+    "replyType" | "replyTypeQuote" | "acceptanceQuote"
   >,
   senderMatch: {
     status: "matched",

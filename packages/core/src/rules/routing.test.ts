@@ -41,7 +41,11 @@ const cleanInput = (over: Partial<RulesInput> = {}): RulesInput => ({
     forwarded: false,
     quoteRemoval: "clean",
   },
-  extraction: { replyType: "confirmation" },
+  extraction: {
+    replyType: "confirmation",
+    replyTypeQuote: "quote",
+    acceptanceQuote: null,
+  },
   senderMatch: {
     status: "matched",
     supplierId: "supplier-id-1",
@@ -69,8 +73,13 @@ const cleanInput = (over: Partial<RulesInput> = {}): RulesInput => ({
 
 const withType = (
   replyType: ReplyType,
-): Pick<ReplyExtraction, "replyType"> => ({
+): Pick<
+  ReplyExtraction,
+  "replyType" | "replyTypeQuote" | "acceptanceQuote"
+> => ({
   replyType,
+  replyTypeQuote: "quote",
+  acceptanceQuote: null,
 });
 const withLine = (over: Partial<PoLine>): PoLineMatch => ({
   status: "matched",

@@ -67,6 +67,8 @@ const input = (
     hasPendingItem: false,
     resolved: resolvedOf(resolved),
     uncovered: [],
+    demand: [],
+    thresholdDays: 3,
     ...rest,
   };
 };

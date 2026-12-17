@@ -132,9 +132,10 @@ function isBefore(a: Instant, b: Instant): boolean {
 /** R5: the reply was sent before the last applied reply. */
 const r5: Rule = ({ reply, poMatch }) => {
   if (poMatch?.status !== "matched") return null;
+  const sent = parseInstant(reply.sentAt);
   const last = poMatch.line.lastAppliedReplyAt;
   if (last === null) return null;
-  if (isBefore(parseInstant(reply.sentAt), parseInstant(last))) {
+  if (isBefore(sent, parseInstant(last))) {
     return escalate(
       "R5",
       `R5: reply sent ${reply.sentAt} is before the last applied reply ${last}.`,

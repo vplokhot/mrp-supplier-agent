@@ -66,6 +66,8 @@ export const cleanInput = (over: Partial<RulesInput> = {}): RulesInput => ({
     ambiguities: [],
   },
   uncovered: [],
+  demand: [],
+  thresholdDays: 3,
   hasPendingItem: false,
   ...over,
 });

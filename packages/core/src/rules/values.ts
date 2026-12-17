@@ -1,5 +1,6 @@
-import type { Decision, PoLine, ProposedChange } from "@mrp/schemas";
-import type { Rule, RulesInput } from "./engine.js";
+import type { Decision, ProposedChange } from "@mrp/schemas";
+import { changeFor } from "./change.js";
+import type { Rule } from "./engine.js";
 
 const escalate = (
   ruleId: "R6" | "R7" | "R8" | "R9",
@@ -10,48 +11,6 @@ const escalate = (
 /** Integer cents as a decimal with two places. */
 const money = (cents: number): string =>
   `${String(Math.floor(cents / 100))}.${String(cents % 100).padStart(2, "0")}`;
-
-/** Every stated, resolved value that differs from the line (C17, C18). */
-function changeFor(input: RulesInput, line: PoLine): ProposedChange | null {
-  const { resolved, extraction } = input;
-  if (
-    extraction.replyType === "partial_shipment" ||
-    resolved.deliverySplits.length > 1 ||
-    (resolved.uom.state === "resolved" &&
-      resolved.uom.value.kind === "unknown") ||
-    (resolved.currency.state === "resolved" &&
-      resolved.currency.value !== "CAD")
-  ) {
-    return null;
-  }
-  const change: ProposedChange = {};
-  if (
-    resolved.unitPrice.state === "resolved" &&
-    resolved.unitPrice.value !== line.unitPrice
-  ) {
-    change.unitPrice = resolved.unitPrice.value;
-  }
-  if (
-    resolved.quantity.state === "resolved" &&
-    resolved.quantity.value !== line.quantity
-  ) {
-    change.quantity = resolved.quantity.value;
-  }
-  if (
-    resolved.uom.state === "resolved" &&
-    resolved.uom.value.kind === "known" &&
-    resolved.uom.value.uom !== line.uom
-  ) {
-    change.uom = resolved.uom.value.uom;
-  }
-  if (
-    resolved.promisedDate.state === "resolved" &&
-    resolved.promisedDate.value !== line.promisedDate
-  ) {
-    change.promisedDate = resolved.promisedDate.value;
-  }
-  return Object.keys(change).length > 0 ? change : null;
-}
 
 /** R6: anything ambiguous goes to a human. */
 const r6: Rule = ({ reply, resolved, uncovered, poMatch }) => {

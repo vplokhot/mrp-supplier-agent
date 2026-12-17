@@ -1,7 +1,7 @@
 import type { PoLine, ProposedChange } from "@mrp/schemas";
 import type { RulesInput } from "./engine.js";
 
-/** Every stated, resolved value that differs from the line (C17, C18). */
+/** Every stated, resolved value that differs from the line. */
 export function changeFor(
   input: RulesInput,
   line: PoLine,

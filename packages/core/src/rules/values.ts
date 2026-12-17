@@ -1,4 +1,8 @@
 import type { Decision, ProposedChange } from "@mrp/schemas";
+import type {
+  FieldName,
+  ResolvedExtraction,
+} from "../parsing/resolve-fields.js";
 import { changeFor } from "./change.js";
 import type { Rule } from "./engine.js";
 
@@ -12,6 +16,52 @@ const escalate = (
 const money = (cents: number): string =>
   `${String(Math.floor(cents / 100))}.${String(cents % 100).padStart(2, "0")}`;
 
+/** Every checkable field name in schema order. */
+function schemaOrder(resolved: ResolvedExtraction): FieldName[] {
+  const names: FieldName[] = [
+    "lineRef",
+    "quantity",
+    "uom",
+    "unitPrice",
+    "currency",
+    "priceBasis",
+    "promisedDate",
+    "shipDate",
+  ];
+  resolved.deliverySplits.forEach((_s, i) => {
+    for (const f of ["quantity", "date"] as const) {
+      names.push(`deliverySplits.${String(i)}.${f}` as FieldName);
+    }
+  });
+  return names;
+}
+
+/** Names of fields whose state is ambiguous, in schema order. */
+function ambiguousStateNames(resolved: ResolvedExtraction): FieldName[] {
+  const names: FieldName[] = [];
+  const scalars = [
+    "lineRef",
+    "quantity",
+    "uom",
+    "unitPrice",
+    "currency",
+    "priceBasis",
+    "promisedDate",
+    "shipDate",
+  ] as const;
+  for (const f of scalars) {
+    if (resolved[f].state === "ambiguous") names.push(f);
+  }
+  resolved.deliverySplits.forEach((split, i) => {
+    for (const f of ["quantity", "date"] as const) {
+      if (split[f]?.state === "ambiguous") {
+        names.push(`deliverySplits.${String(i)}.${f}` as FieldName);
+      }
+    }
+  });
+  return names;
+}
+
 /** R6: anything ambiguous goes to a human. */
 const r6: Rule = ({ reply, resolved, uncovered, poMatch }) => {
   if (reply.forwarded) {
@@ -23,9 +73,19 @@ const r6: Rule = ({ reply, resolved, uncovered, poMatch }) => {
       "R6: quoted text could not be removed with certainty.",
     );
   }
-  if (resolved.ambiguities.length > 0) {
-    const names = resolved.ambiguities.map((a) => a.field).join(", ");
-    return escalate("R6", `R6: ambiguous fields: ${names}.`);
+  const listed = [...new Set(resolved.ambiguities.map((a) => a.field))];
+  const found = ambiguousStateNames(resolved);
+  if (listed.length > 0 || found.length > 0) {
+    // A complete list keeps its own order; otherwise merge in schema order.
+    const names = found.every((n) => listed.includes(n))
+      ? listed
+      : [
+          ...schemaOrder(resolved).filter(
+            (n) => found.includes(n) || listed.includes(n),
+          ),
+          ...listed.filter((n) => !schemaOrder(resolved).includes(n)),
+        ];
+    return escalate("R6", `R6: ambiguous fields: ${names.join(", ")}.`);
   }
   if (
     poMatch?.status === "matched" &&
@@ -51,6 +111,9 @@ const r6: Rule = ({ reply, resolved, uncovered, poMatch }) => {
 const r7: Rule = (input) => {
   const { resolved, poMatch } = input;
   if (poMatch?.status !== "matched") return null;
+  if (poMatch.line.currency !== "CAD") {
+    return escalate("R7", "R7: the line's currency is not CAD.");
+  }
   if (
     resolved.currency.state === "resolved" &&
     resolved.currency.value !== "CAD"

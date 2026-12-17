@@ -15,7 +15,10 @@ export interface RulesInput {
     forwarded: boolean;
     quoteRemoval: "clean" | "uncertain";
   };
-  extraction: Pick<ReplyExtraction, "replyType">;
+  extraction: Pick<
+    ReplyExtraction,
+    "replyType" | "replyTypeQuote" | "acceptanceQuote"
+  >;
   senderMatch: SenderMatch;
   /** From matchPoLine; null when the sender did not resolve. */
   poMatch: PoLineMatch | null;

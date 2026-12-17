@@ -57,7 +57,11 @@ const input = (
       forwarded: false,
       quoteRemoval: "clean",
     },
-    extraction: { replyType: "confirmation" },
+    extraction: {
+      replyType: "confirmation",
+      replyTypeQuote: "quote",
+      acceptanceQuote: null,
+    },
     senderMatch: {
       status: "matched",
       supplierId: "supplier-id-secret",
@@ -293,13 +297,23 @@ describe("R7", () => {
 
 describe("R8", () => {
   it("C11: escalates a partial shipment", () => {
-    const i = input({ extraction: { replyType: "partial_shipment" } });
+    const i = input({
+      extraction: {
+        replyType: "partial_shipment",
+        replyTypeQuote: "quote",
+        acceptanceQuote: null,
+      },
+    });
     expect(run(i)).toEqual(esc("R8", "R8: the reply is a partial shipment."));
   });
 
   it("C11: a partial shipment with a quantity has no proposed change", () => {
     const i = input({
-      extraction: { replyType: "partial_shipment" },
+      extraction: {
+        replyType: "partial_shipment",
+        replyTypeQuote: "quote",
+        acceptanceQuote: null,
+      },
       resolved: { quantity: rv(300) },
     });
     expect(run(i)).toEqual(esc("R8", "R8: the reply is a partial shipment."));
@@ -469,7 +483,11 @@ describe("proposedChange", () => {
     [
       "partial_shipment",
       input({
-        extraction: { replyType: "partial_shipment" },
+        extraction: {
+          replyType: "partial_shipment",
+          replyTypeQuote: "quote",
+          acceptanceQuote: null,
+        },
         resolved: { unitPrice: rv(1300) },
       }),
     ],
@@ -533,7 +551,11 @@ describe("order across rules", () => {
 
   it("C20: R6 beats R7, R8 and R9", () => {
     const i = input({
-      extraction: { replyType: "partial_shipment" },
+      extraction: {
+        replyType: "partial_shipment",
+        replyTypeQuote: "quote",
+        acceptanceQuote: null,
+      },
       resolved: {
         currency: rv("USD"),
         unitPrice: rv(1300),
@@ -550,7 +572,11 @@ describe("order across rules", () => {
     [
       "R1",
       {
-        extraction: { replyType: "irrelevant" as const },
+        extraction: {
+          replyType: "irrelevant" as const,
+          replyTypeQuote: "quote",
+          acceptanceQuote: null,
+        },
         reply: {
           sentAt: "2027-02-01T10:00:00Z",
           foundPoNumbers: [],
@@ -644,7 +670,11 @@ function grid(): RulesInput[] {
                     ] as const)
                       for (const splits of [0, 1, 2]) {
                         const i = input({
-                          extraction: { replyType },
+                          extraction: {
+                            replyType,
+                            replyTypeQuote: "quote",
+                            acceptanceQuote: null,
+                          },
                           uncovered: unc,
                           resolved: {
                             currency,
@@ -814,7 +844,11 @@ describe("R7 line currency (pre-T13 C1 to C3)", () => {
   it("C2: the line currency wins over R8 and R9", () => {
     const i = input({
       line: { currency: "USD" },
-      extraction: { replyType: "partial_shipment" },
+      extraction: {
+        replyType: "partial_shipment",
+        replyTypeQuote: "quote",
+        acceptanceQuote: null,
+      },
       resolved: {
         quantity: rv(7),
         uom: rv({ kind: "known", uom: "KG" }),

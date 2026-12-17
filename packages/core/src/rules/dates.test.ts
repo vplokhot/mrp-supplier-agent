@@ -75,7 +75,11 @@ const input = (
       forwarded: false,
       quoteRemoval: "clean",
     },
-    extraction: { replyType: "date_change" },
+    extraction: {
+      replyType: "date_change",
+      replyTypeQuote: "quote",
+      acceptanceQuote: null,
+    },
     senderMatch: {
       status: "matched",
       supplierId: "supplier-id-secret",
@@ -564,7 +568,11 @@ describe("proposedChange", () => {
     [
       "partial_shipment",
       dated("2027-03-01", "2027-03-10", {
-        extraction: { replyType: "partial_shipment" },
+        extraction: {
+          replyType: "partial_shipment",
+          replyTypeQuote: "quote",
+          acceptanceQuote: null,
+        },
         resolved: { unitPrice: rv(1300) },
       }),
     ],
@@ -601,7 +609,11 @@ describe("proposedChange", () => {
     [
       "R12 and a partial shipment",
       dated("2027-03-20", "2027-03-10", {
-        extraction: { replyType: "partial_shipment" },
+        extraction: {
+          replyType: "partial_shipment",
+          replyTypeQuote: "quote",
+          acceptanceQuote: null,
+        },
       }),
     ],
     [
@@ -706,10 +718,26 @@ describe("order across rules (C11)", () => {
     "C11/C15: sneak-through, a %s reply with an earlier or much later date escalates",
     (replyType) => {
       for (const i of [
-        dated("2027-03-09", "2027-03-10", { extraction: { replyType } }),
-        dated("2027-04-30", "2027-03-10", { extraction: { replyType } }),
+        dated("2027-03-09", "2027-03-10", {
+          extraction: {
+            replyType,
+            replyTypeQuote: "quote",
+            acceptanceQuote: null,
+          },
+        }),
+        dated("2027-04-30", "2027-03-10", {
+          extraction: {
+            replyType,
+            replyTypeQuote: "quote",
+            acceptanceQuote: null,
+          },
+        }),
         dated("2027-03-11", "2027-03-10", {
-          extraction: { replyType },
+          extraction: {
+            replyType,
+            replyTypeQuote: "quote",
+            acceptanceQuote: null,
+          },
           demand: [wo({ needDate: "2020-01-01" })],
         }),
       ]) {
@@ -760,7 +788,11 @@ function grid(): RulesInput[] {
               for (const splits of [0, 2]) {
                 out.push(
                   input({
-                    extraction: { replyType },
+                    extraction: {
+                      replyType,
+                      replyTypeQuote: "quote",
+                      acceptanceQuote: null,
+                    },
                     line: { promisedDate },
                     demand,
                     thresholdDays,

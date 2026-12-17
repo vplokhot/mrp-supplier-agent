@@ -23,7 +23,7 @@ function dayNumber(date: string): number {
   return era * 146097 + doe;
 }
 
-interface Dated {
+export interface Dated {
   input: RulesInput;
   stated: string;
   current: string;
@@ -31,8 +31,8 @@ interface Dated {
   diff: number;
 }
 
-/** Shared setup for R10 to R12; null when no date comparison applies. */
-function compare(input: RulesInput): Dated | null {
+/** Shared setup for R10 to R14; null when no date comparison applies. */
+export function compare(input: RulesInput): Dated | null {
   const { poMatch, resolved, thresholdDays } = input;
   if (poMatch?.status !== "matched") return null;
   const { line } = poMatch;

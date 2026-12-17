@@ -847,3 +847,115 @@ describe("whole-grid properties", () => {
     expect(run(i)).toEqual(before);
   });
 });
+
+type Over = NonNullable<Parameters<typeof input>[0]>;
+
+describe("up-front validation (pre-T13 C7 to C9)", () => {
+  // Stated dates that would otherwise reach no comparison, or a non-firing one.
+  const statements: [string, Partial<ResolvedExtraction>][] = [
+    ["no stated date", {}],
+    ["an earlier date", { promisedDate: rv("2027-03-01") }],
+    ["an equal date", { promisedDate: rv("2027-03-10") }],
+    ["a later date", { promisedDate: rv("2027-03-11") }],
+  ];
+  const withStatement = (
+    resolved: Partial<ResolvedExtraction>,
+    over: Over,
+  ): RulesInput => input({ ...over, resolved });
+
+  const ruleList = dateRules.map(
+    (rule, n) => [`R${String(10 + n)}`, rule] as const,
+  );
+
+  const bad: [string, Over][] = [
+    ["thresholdDays 31", { thresholdDays: 31 }],
+    ["thresholdDays 300", { thresholdDays: 300 }],
+    ["thresholdDays -1", { thresholdDays: -1 }],
+    ["thresholdDays 1.5", { thresholdDays: 1.5 }],
+    ["thresholdDays NaN", { thresholdDays: Number.NaN }],
+    ["a bad requestedDate", { line: { requestedDate: "2027-02-30" } }],
+    ["an empty requestedDate", { line: { requestedDate: "" } }],
+    ["a bad promisedDate", { line: { promisedDate: "2027-13-01" } }],
+    ["a text promisedDate", { line: { promisedDate: "soon" } }],
+    ["a bad needDate", { demand: [wo({ needDate: "2027-02-30" })] }],
+    [
+      "a bad needDate of another part",
+      { demand: [wo({ partId: "other-part", needDate: "nope" })] },
+    ],
+    [
+      "a bad needDate of a closed item",
+      { demand: [wo({ status: "completed", needDate: "2027-3-1" })] },
+    ],
+    [
+      "a bad needDate after good items",
+      { demand: [wo(), wo(), wo({ needDate: "" })] },
+    ],
+  ];
+
+  describe.each(ruleList)("%s", (_id, rule) => {
+    it.each(
+      bad.flatMap(([b, over]) =>
+        statements.map(([s, resolved]) => [b, s, over, resolved] as const),
+      ),
+    )("C7: throws RangeError for %s with %s", (_b, _s, over, resolved) => {
+      expect(() => rule(withStatement(resolved, over))).toThrow(RangeError);
+    });
+  });
+
+  it.each([0, 1, 3, 30])(
+    "C8: thresholdDays %i is accepted",
+    (thresholdDays) => {
+      expect(() =>
+        run(dated("2027-03-11", "2027-03-10", { thresholdDays })),
+      ).not.toThrow();
+      expect(() => run(input({ thresholdDays }))).not.toThrow();
+    },
+  );
+
+  it("C8: 30 days is the largest threshold", () => {
+    const at = dated("2027-04-09", "2027-03-10", { thresholdDays: 30 });
+    expect(run(at)).toBeNull();
+    const over = dated("2027-04-10", "2027-03-10", { thresholdDays: 30 });
+    expect(run(over)?.ruleId).toBe("R12");
+  });
+
+  it("C7: a bad needDate with an earlier stated date throws, not R10", () => {
+    const i = dated("2027-03-01", "2027-03-10", {
+      demand: [wo({ needDate: "2027-02-30" })],
+    });
+    expect(() => run(i)).toThrow(RangeError);
+  });
+
+  it("C7: a bad thresholdDays with an equal date throws, not null", () => {
+    expect(() =>
+      run(dated("2027-03-10", "2027-03-10", { thresholdDays: 31 })),
+    ).toThrow(RangeError);
+  });
+
+  it("C7: good values still give the decisions as before", () => {
+    expect(run(dated("2027-03-01"))?.ruleId).toBe("R10");
+    expect(run(dated("2027-03-10"))).toBeNull();
+    expect(run(dated("2027-03-20"))?.ruleId).toBe("R12");
+  });
+
+  it.each([
+    ["null poMatch", null],
+    [
+      "an unmatched poMatch",
+      {
+        status: "unmatched",
+        reason: "unknown_po",
+        candidates: [],
+      } satisfies RulesInput["poMatch"],
+    ],
+  ])("C7: %s returns null without validating", (_n, poMatch) => {
+    const i: RulesInput = {
+      ...dated("2027-03-11", "2027-03-10", {
+        thresholdDays: 31,
+        demand: [wo({ needDate: "bad" })],
+      }),
+      poMatch,
+    };
+    for (const rule of dateRules) expect(rule(i)).toBeNull();
+  });
+});

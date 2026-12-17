@@ -9,7 +9,7 @@ const escalate = (
   proposedChange: ProposedChange | null,
 ): Decision => ({ outcome: "escalate", ruleId, reason, proposedChange });
 
-/** Days since 0000-03-01 style epoch; pure calendar arithmetic. */
+/** Day number for calendar-day differences only; not an epoch offset. */
 function dayNumber(date: string): number {
   if (!isIsoDate(date)) throw new RangeError("not a YYYY-MM-DD date");
   const y0 = Number(date.slice(0, 4));
@@ -34,16 +34,19 @@ interface Dated {
 /** Shared setup for R10 to R12; null when no date comparison applies. */
 function compare(input: RulesInput): Dated | null {
   const { poMatch, resolved, thresholdDays } = input;
-  if (
-    poMatch?.status !== "matched" ||
-    resolved.promisedDate.state !== "resolved"
-  ) {
-    return null;
-  }
-  if (!Number.isInteger(thresholdDays) || thresholdDays < 0) {
-    throw new RangeError("thresholdDays must be a non-negative integer");
-  }
+  if (poMatch?.status !== "matched") return null;
   const { line } = poMatch;
+  if (
+    !Number.isInteger(thresholdDays) ||
+    thresholdDays < 0 ||
+    thresholdDays > 30
+  ) {
+    throw new RangeError("thresholdDays must be an integer from 0 to 30");
+  }
+  dayNumber(line.requestedDate);
+  if (line.promisedDate !== null) dayNumber(line.promisedDate);
+  for (const item of input.demand) dayNumber(item.needDate);
+  if (resolved.promisedDate.state !== "resolved") return null;
   const stated = resolved.promisedDate.value;
   const current = line.promisedDate ?? line.requestedDate;
   return {

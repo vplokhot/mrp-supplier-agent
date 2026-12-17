@@ -733,3 +733,214 @@ describe("whole-grid properties", () => {
     expect(a?.proposedChange).not.toBe(b?.proposedChange);
   });
 });
+
+const amb = { state: "ambiguous", reason: "free text" } as const;
+
+describe("R7 line currency (pre-T13 C1 to C3)", () => {
+  const nonCad = ["USD", "EUR", "MXN", "cad", "CAD ", ""];
+  const replies: [string, Partial<ResolvedExtraction>][] = [
+    ["nothing stated", {}],
+    ["a price", { unitPrice: rv(1300) }],
+    ["an equal price", { unitPrice: rv(1250) }],
+    ["a CAD currency", { currency: rv("CAD") }],
+    [
+      "a CAD currency and an equal price",
+      {
+        currency: rv("CAD"),
+        unitPrice: rv(1250),
+      },
+    ],
+  ];
+  const reason = "R7: the line's currency is not CAD.";
+
+  it.each(nonCad.flatMap((c) => replies.map(([n, r]) => [c, n, r] as const)))(
+    "C1: a line in %j escalates when the reply states %s",
+    (currency, _n, resolved) => {
+      expect(run(input({ line: { currency }, resolved }))).toEqual(
+        esc("R7", reason, null),
+      );
+    },
+  );
+
+  it("C1: a USD line, a CAD reply and equal cents must not slip through", () => {
+    const i = input({
+      line: { currency: "USD", unitPrice: 1250 },
+      resolved: { currency: rv("CAD"), unitPrice: rv(1250) },
+    });
+    const d = run(i);
+    expect(d?.ruleId).toBe("R7");
+    expect(d?.proposedChange).toBeNull();
+  });
+
+  it("C1: a non-CAD line with a differing price carries no proposed change", () => {
+    const i = input({
+      line: { currency: "USD" },
+      resolved: { unitPrice: rv(1300) },
+    });
+    expect(run(i)).toEqual(esc("R7", reason, null));
+  });
+
+  it("C1: is checked before the stated currency", () => {
+    const i = input({
+      line: { currency: "USD" },
+      resolved: { currency: rv("EUR") },
+    });
+    expect(run(i)?.reason).toBe(reason);
+  });
+
+  it("C1: a CAD line behaves as before", () => {
+    expect(run(input({ resolved: { unitPrice: rv(1250) } }))).toBeNull();
+    expect(run(input())).toBeNull();
+  });
+
+  it("C2: a CAD line with a stated USD still gives the stated-currency reason", () => {
+    const i = input({ resolved: { currency: rv("USD") } });
+    expect(run(i)).toEqual(esc("R7", "R7: currency is not CAD: stated USD."));
+  });
+
+  it("C2: R6 wins over the line currency", () => {
+    const i = input({
+      line: { currency: "USD" },
+      resolved: { ambiguities: [{ field: "quantity", reason: "x" }] },
+    });
+    expect(run(i)?.ruleId).toBe("R6");
+  });
+
+  it("C2: R4 wins over the line currency", () => {
+    const i = input({ line: { currency: "USD" }, hasPendingItem: true });
+    expect(decide(i, [...routingRules, ...valueRules]).ruleId).toBe("R4");
+  });
+
+  it("C2: the line currency wins over R8 and R9", () => {
+    const i = input({
+      line: { currency: "USD" },
+      extraction: { replyType: "partial_shipment" },
+      resolved: {
+        quantity: rv(7),
+        uom: rv({ kind: "known", uom: "KG" }),
+      },
+    });
+    expect(run(i)?.ruleId).toBe("R7");
+  });
+
+  it("C1: an unmatched or null poMatch still returns null", () => {
+    const i = input({ line: { currency: "USD" } });
+    expect(run({ ...i, poMatch: null })).toBeNull();
+    expect(
+      run({
+        ...i,
+        poMatch: { status: "unmatched", reason: "unknown_po", candidates: [] },
+      }),
+    ).toBeNull();
+  });
+
+  it("C3: the decision parses with DecisionSchema and carries no ids", () => {
+    const d = run(input({ line: { currency: "USD" } }));
+    expect(DecisionSchema.safeParse(d).success).toBe(true);
+    const text = JSON.stringify(d);
+    expect(text).not.toContain("secret");
+    expect(text).not.toContain("PO-12345");
+  });
+});
+
+describe("R6 ambiguous-state backstop (pre-T13 C4 to C6)", () => {
+  it.each([
+    ["lineRef", { lineRef: amb }],
+    ["quantity", { quantity: amb }],
+    ["uom", { uom: amb }],
+    ["unitPrice", { unitPrice: amb }],
+    ["currency", { currency: amb }],
+    ["priceBasis", { priceBasis: amb }],
+    ["promisedDate", { promisedDate: amb }],
+    ["shipDate", { shipDate: amb }],
+    [
+      "deliverySplits.0.quantity",
+      { deliverySplits: [{ quantity: amb, date: null }] },
+    ],
+    [
+      "deliverySplits.0.date",
+      { deliverySplits: [{ quantity: null, date: amb }] },
+    ],
+  ] satisfies [string, Partial<ResolvedExtraction>][])(
+    "C4: %s ambiguous but missing from the list escalates",
+    (name, resolved) => {
+      expect(run(input({ resolved }))).toEqual(
+        esc("R6", `R6: ambiguous fields: ${name}.`),
+      );
+    },
+  );
+
+  it("C4: an ambiguous price that differs from the line cannot reach R7", () => {
+    const d = run(input({ resolved: { unitPrice: amb } }));
+    expect(d).toEqual(esc("R6", "R6: ambiguous fields: unitPrice."));
+  });
+
+  it("C5: names are the union, once each, in the fixed order", () => {
+    const i = input({
+      resolved: {
+        shipDate: amb,
+        uom: amb,
+        lineRef: amb,
+        deliverySplits: [
+          { quantity: null, date: amb },
+          { quantity: rv(1), date: rv("2027-03-01") },
+          { quantity: amb, date: amb },
+        ],
+        ambiguities: [
+          { field: "unitPrice", reason: "listed only" },
+          { field: "uom", reason: "listed and ambiguous" },
+          { field: "deliverySplits.2.date", reason: "listed" },
+        ],
+      },
+    });
+    expect(run(i)?.reason).toBe(
+      "R6: ambiguous fields: lineRef, uom, unitPrice, shipDate, deliverySplits.0.date, deliverySplits.2.quantity, deliverySplits.2.date.",
+    );
+  });
+
+  it("C5: a complete list gives the same reason as before, in list order", () => {
+    const i = input({
+      resolved: {
+        unitPrice: amb,
+        quantity: amb,
+        ambiguities: [
+          { field: "unitPrice", reason: "a" },
+          { field: "quantity", reason: "b" },
+        ],
+      },
+    });
+    expect(run(i)?.reason).toBe("R6: ambiguous fields: unitPrice, quantity.");
+  });
+
+  it("C5: a name listed but not ambiguous in its state is still reported", () => {
+    const i = input({
+      resolved: { ambiguities: [{ field: "currency", reason: "x" }] },
+    });
+    expect(run(i)?.reason).toBe("R6: ambiguous fields: currency.");
+  });
+
+  it("C6: forwarded and quote removal still beat the backstop", () => {
+    const fwd = input({ resolved: { quantity: amb } });
+    fwd.reply.forwarded = true;
+    expect(run(fwd)?.reason).toBe("R6: the reply is a forwarded email.");
+    const q = input({ resolved: { quantity: amb } });
+    q.reply.quoteRemoval = "uncertain";
+    expect(run(q)?.reason).toBe(
+      "R6: quoted text could not be removed with certainty.",
+    );
+  });
+
+  it("C6: the backstop beats price basis and uncovered", () => {
+    const i = input({
+      resolved: { quantity: amb, priceBasis: rv({ uom: "KG" }) },
+      uncovered: [uncovered()],
+    });
+    expect(run(i)?.reason).toBe("R6: ambiguous fields: quantity.");
+  });
+
+  it("C6: the backstop decision parses and has no proposed change", () => {
+    const d = run(input({ resolved: { unitPrice: amb, quantity: rv(7) } }));
+    expect(DecisionSchema.safeParse(d).success).toBe(true);
+    expect(d?.proposedChange).toBeNull();
+  });
+});

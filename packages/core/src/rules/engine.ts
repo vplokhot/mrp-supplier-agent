@@ -1,4 +1,9 @@
-import type { Decision, Reply, ReplyExtraction } from "@mrp/schemas";
+import type {
+  Decision,
+  DemandItem,
+  Reply,
+  ReplyExtraction,
+} from "@mrp/schemas";
 import type { ResolvedExtraction } from "../parsing/resolve-fields.js";
 import type { UncoveredValue } from "../parsing/uncovered-values.js";
 import type { PoLineMatch, SenderMatch } from "../matching/index.js";
@@ -20,6 +25,10 @@ export interface RulesInput {
   resolved: ResolvedExtraction;
   /** From findUncoveredValues; empty when none. */
   uncovered: readonly UncoveredValue[];
+  /** Work orders for the line's part, loaded by the write core. */
+  demand: readonly DemandItem[];
+  /** Calendar days a later date may slip before R12 fires. */
+  thresholdDays: number;
 }
 
 /** Returns null when the rule does not apply. */

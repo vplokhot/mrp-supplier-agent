@@ -61,6 +61,8 @@ const cleanInput = (over: Partial<RulesInput> = {}): RulesInput => ({
     ambiguities: [],
   },
   uncovered: [],
+  demand: [],
+  thresholdDays: 3,
   hasPendingItem: false,
   ...over,
 });
@@ -333,6 +335,36 @@ describe("routingRules", () => {
         poMatch: withLine({ lastAppliedReplyAt: last }),
       });
       expect(decide(input, routingRules)).toEqual(R15);
+    });
+
+    it.each([
+      "not a time",
+      "2027-02-01",
+      "2027-02-01T10:00:00",
+      "2027-02-30T10:00:00Z",
+      "",
+    ])(
+      "C12: malformed sentAt %j throws RangeError even with no last applied reply",
+      (sentAt) => {
+        const input = cleanInput({
+          reply: {
+            ...BASE_REPLY,
+            sentAt,
+            foundPoNumbers: [{ number: "PO-12345", kind: "labelled" }],
+          },
+          poMatch: withLine({ lastAppliedReplyAt: null }),
+        });
+        expect(() => decide(input, routingRules)).toThrow(RangeError);
+      },
+    );
+
+    it("C12: a valid sentAt with no last applied reply still does not fire R5", () => {
+      expect(
+        decide(
+          cleanInput({ poMatch: withLine({ lastAppliedReplyAt: null }) }),
+          routingRules,
+        ),
+      ).toEqual(R15);
     });
 
     it("C9: a null lastAppliedReplyAt does not fire R5", () => {

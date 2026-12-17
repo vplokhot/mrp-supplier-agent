@@ -151,6 +151,9 @@ const YEAR_NO_COMMA = `(?:19|20)[0-9]{2}(?! [0-9])(?! (?:${QUANTITY_WORD})(?![\\
 // A bare day of the month, and the words or marks that join two days (R2-1).
 const DAY = "(?:3[01]|[12][0-9]|0?[1-9])";
 const JOIN = "(?: ?[-–/&] ?| (?:or|and|to|thru|through) (?:the )?)";
+// T4b C2, R1-4: list joiners (", ", ", or", "+", "and/or", "/or", "..").
+const LIST_JOIN =
+  "(?: ?\\+ ?| ?, ?(?:(?:or|and) )?| and ?/ ?or | ?/or | ?\\.\\. ?)";
 const WEEKDAY =
   "monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun";
 const WEEKDAY_KEYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
@@ -257,9 +260,37 @@ export function parseDate(
       "[\\p{L}]+n['’]t",
       "on or after|earliest",
       "around|approx\\.?|approximately|tentative|tentatively|tbc",
+      // T4b C3: negation and exclusion.
+      "no|instead of|rather than|except|excluding|other than|cancelled|canceled",
+      // T4b C4: week-start and week-end forms.
+      `wk|w ?/ ?c|w ?/ ?e|week[- ](?:commencing|beginning|ending)|week(?= ?(?:[0-9]|${MONTH}|today|tomorrow)(?![\\p{L}]))`,
+      // T4b C5: more hedges. "c." counts only directly before a date.
+      `about|roughly|circa|ca\\.|est\\.|estimated|maybe|possibly|perhaps|probably|hopefully|c\\.(?= ?(?:[0-9]|${MONTH}|today|tomorrow))`,
+      // T4b C6: time words.
+      "eod|cob|end of day|close of business|morning|afternoon|evening|tonight",
+      // R1-6: not when the number starts a date.
+      `(?:at|by) [0-9]{1,2}(?::[0-9]{2})?(?!(?: of | |-)(?:${MONTH})(?!${WORD}))(?![/.-][0-9])`,
+      // T4b C7: an old or replaced date.
+      "was|were|previously|originally|formerly|(?:moved|delayed|changed|pushed|slipped) from",
     ].join("|"),
   ).test(text);
-  const hasTilde = text.includes("~");
+  // R1-3: "c.", "ca." and "est." directly before a date, with no space.
+  const hasDirectHedge = new RegExp(
+    `(?<!${WORD})(?:c|ca|est)\\.(?=[0-9]|(?:${MONTH}|today|tomorrow)(?!${WORD}))`,
+    "iu",
+  ).test(text);
+  const hasTilde =
+    hasDirectHedge ||
+    text.includes("~") ||
+    text.includes(String.fromCharCode(0xb1)) ||
+    text.includes("+/-") ||
+    text.endsWith("?");
+  // R1-7: a "?" (ASCII or fullwidth) directly after a date or offset.
+  const QUESTION_AFTER = new RegExp(
+    `^ ?\\(?[?${String.fromCharCode(0xff1f)}]`,
+    "u",
+  );
+  const seen = { questioned: false };
   const found: Found[] = [];
   const monthDayEnds: number[] = [];
 
@@ -272,6 +303,7 @@ export function parseDate(
       if (!parse) continue;
       const start = m.index;
       const end = start + m[0].length;
+      if (QUESTION_AFTER.test(text.slice(end))) seen.questioned = true;
       if (parse.status === "resolved") {
         const wd = m.groups?.wd;
         if (wd && weekdayOf(parse.date) !== wd.slice(0, 3).toLowerCase()) {
@@ -317,6 +349,10 @@ export function parseDate(
         "(?:today|tomorrow) or the (?:day after|next day|following day)",
         // R2-5: the day or week after a date.
         `(?:the )?(?:following )?(?:day|week) after ${ANCHOR}`,
+        // T4b C1: a bare number offset after a date or an offset.
+        `(?:${ANCHOR}|in (?:${NUM_ANY}) ${UNIT})(?: ?\\+ ?[0-9]+| - ?[0-9](?![0-9]))(?:d|days?)?`,
+        // R1-2: after today, tomorrow or an offset a minus number of any length.
+        `(?:today|tomorrow|in (?:${NUM_ANY}) ${UNIT}) ?- ?[0-9]+(?:d|days?)?`,
       ].join("|"),
     ),
     () => amb("relative_unresolved"),
@@ -331,13 +367,30 @@ export function parseDate(
 
   // R2-1: a day range is more than one date.
   const range = (): DateParse => amb("multiple_dates");
-  scan(rx(`${DAY}${ORD}${JOIN}${DAY}${ORD}(?: of | |-)(?:${MONTH})`), range);
+  scan(
+    rx(
+      `${DAY}${ORD}(?:${JOIN}|${LIST_JOIN})${DAY}${ORD}(?: of | |-)(?:${MONTH})`,
+    ),
+    range,
+  );
   // R3-2: "15./16.03.2027".
   scan(rx(`${DAY}\\. ?/ ?${DAY}\\.[0-9]{1,2}\\.(?:[0-9]{4}|[0-9]{2})`), range);
   // A quantity after the joined number ("2027-03-15 through 16 pcs") is not a day.
   const NOT_QTY = `(?! (?:${QUANTITY_WORD})(?![\\p{L}\\p{N}_]))`;
-  scan(rx(`${ISO_SRC}(?:\\.|${JOIN})${DAY}${ORD}${NOT_QTY}`), range);
-  scan(rx(`(?:${FOUR_YEAR_DATE})${JOIN}${DAY}${ORD}${NOT_QTY}`), range);
+  // R1-1: only the list joiners refuse a following "/" or "." and a digit.
+  const LIST_NOT_QTY = `(?![/.][0-9])${NOT_QTY}`;
+  scan(
+    rx(
+      `${ISO_SRC}(?:(?:\\.|${JOIN})${DAY}${ORD}${NOT_QTY}|${LIST_JOIN}${DAY}${ORD}${LIST_NOT_QTY})`,
+    ),
+    range,
+  );
+  scan(
+    rx(
+      `(?:${FOUR_YEAR_DATE})(?:${JOIN}${DAY}${ORD}${NOT_QTY}|${LIST_JOIN}${DAY}${ORD}${LIST_NOT_QTY})`,
+    ),
+    range,
+  );
 
   // C1, C7: ISO dates. A date followed directly by "-", "/" or "." and a digit
   // is not a date (R2-1).
@@ -397,7 +450,7 @@ export function parseDate(
   // C10: relative to the order.
   scan(
     rx(
-      `aro ?\\+ ?(?:${NUM_ANY}) ${UNIT_ANY}|(?:(?:in |within )?(?:${NUM_ANY}) ${UNIT_ANY} )?(?:aro|after (?:receipt of )?(?:the )?order)`,
+      `aro ?\\+ ?(?:${NUM_ANY}) ${UNIT_ANY}|(?:(?:in |within )?(?:${NUM_ANY}) ${UNIT_ANY} )?(?:aro|after (?:receipt of )?(?:the )?order)|(?:in |within )?(?:${NUM_ANY}) ${UNIT_ANY} (?:after|from) (?:receipt of )?(?:the )?(?:order|po)(?: date)?`,
     ),
     () => amb("relative_to_order"),
   );
@@ -453,7 +506,10 @@ export function parseDate(
   });
 
   // B3, R2-8: a time of day or a negation word beside a date.
-  if (found.length > 0 && (hasTime || hasNegation || hasTilde))
+  if (
+    found.length > 0 &&
+    (hasTime || hasNegation || hasTilde || seen.questioned)
+  )
     return amb("relative_unresolved");
 
   const distinct = new Map(found.map((f) => [f.key, f.parse]));

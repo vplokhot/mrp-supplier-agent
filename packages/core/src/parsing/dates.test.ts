@@ -1234,3 +1234,308 @@ describe("C18: determinism, no clock", () => {
     }
   });
 });
+
+// T4b date-phrase hardening (docs/tasks/date-hardening.md). Every row pins its
+// exact reason. Non-ASCII characters are built from char codes.
+const PLUS_MINUS = String.fromCharCode(0xb1);
+const FULLWIDTH_QUESTION = String.fromCharCode(0xff1f);
+const unresolved = ambiguous("relative_unresolved");
+const multiple = ambiguous("multiple_dates");
+
+describe("T4b C1: a bare number offset after a date or offset", () => {
+  run([
+    ["tomorrow + 1", unresolved],
+    ["tomorrow +1", unresolved],
+    ["tomorrow - 1", unresolved],
+    ["today + 1", unresolved],
+    ["2027-03-15 + 1", unresolved],
+    ["2027-03-15+1", unresolved],
+    ["2027-03-15 +1d", unresolved],
+    ["2027-03-15 - 1", unresolved],
+    ["in 2 days + 1", unresolved],
+    ["TOMORROW + 1", unresolved],
+  ]);
+  describe("T4b R1-2: a minus number of any length after today, tomorrow or an offset", () => {
+    run([
+      ["today-1", unresolved],
+      ["tomorrow-1", unresolved],
+      ["today - 14", unresolved],
+      ["tomorrow - 10", unresolved],
+      ["tomorrow -10", unresolved],
+      ["in 2 weeks -10", unresolved],
+      // `2027-03-15 - 16` (single-digit limit after a date) is pinned in R2-1.
+    ]);
+  });
+});
+
+describe("T4b C2: a list of days sharing one month and year", () => {
+  // `2027-03-15 & 16` is already pinned in R2-1; `2027-03-15 & 1/2 pallet`
+  // is pinned below (T4b R1-1).
+  run([
+    ["15, 16 March 2027", multiple],
+    ["15th, 16th March 2027", multiple],
+    ["15, or 16 March 2027", multiple],
+    ["15 + 16 March 2027", multiple],
+    ["15 and/or 16 March 2027", multiple],
+    ["2027-03-15, 16", multiple],
+    ["2027-03-15, or 16", multiple],
+    ["2027-03-15, and 16", multiple],
+    ["March 15, 2027, or 16", multiple],
+    ["2027-03-15 and/or 16", multiple],
+    ["2027-03-15..16", multiple],
+    ["15 /or 16 March 2027", multiple],
+    ["15 AND/OR 16 March 2027", multiple],
+    ["March 15, 2027, to your dock", resolved("2027-03-15")],
+  ]);
+  describe("T4b R1-4: spacing variants of the list joiners", () => {
+    run([
+      ["15 , 16 March 2027", multiple],
+      ["15 ,or 16 March 2027", multiple],
+      ["2027-03-15 ,16", multiple],
+      ["2027-03-15 , 16", multiple],
+      ["15 and / or 16 March 2027", multiple],
+    ]);
+  });
+  describe("T4b R1-1: every older joiner keeps multiple_dates before a fraction or decimal", () => {
+    run([
+      ["2027-03-15 or 16/17", multiple],
+      ["2027-03-15 & 1/2 pallet", multiple],
+      ["2027-03-15 to 1.5 pallets", multiple],
+      ["March 15, 2027 & 1/2", multiple],
+      ["2027-03-15 through 16/17", multiple],
+      ["15/03/2027 to 16/17", multiple],
+      ["2027-03-15/16/17", multiple],
+      // `2027-03-15, 1/2 inch` (fraction guard on the comma joiners) is pinned in the existing row near line 208.
+    ]);
+  });
+});
+
+describe("T4b C3: negation and exclusion words", () => {
+  run([
+    ["no, 2027-03-15", unresolved],
+    ["No 2027-03-15", unresolved],
+    ["2027-03-15 no", unresolved],
+    ["2027-03-15 instead of 2027-03-22", unresolved],
+    ["2027-03-15 rather than tomorrow", unresolved],
+    ["everything except 2027-03-15", unresolved],
+    ["excluding 2027-03-15", unresolved],
+    ["other than 2027-03-15", unresolved],
+    ["2027-03-15 cancelled", unresolved],
+    ["2027-03-15 canceled", unresolved],
+    ["tomorrow CANCELLED", unresolved],
+    ["March 15, 2027 EXCEPT the rest", unresolved],
+  ]);
+  describe("longer words are unaffected", () => {
+    run([
+      ["November 15, 2027", resolved("2027-11-15")],
+      ["note 2027-03-15", resolved("2027-03-15")],
+      ["notice 2027-03-15", resolved("2027-03-15")],
+      ["nothing 2027-03-15", resolved("2027-03-15")],
+      ["2027-03-15 cancellation", resolved("2027-03-15")],
+    ]);
+  });
+});
+
+describe("T4b C4: week-start and week-end forms", () => {
+  run([
+    ["wk of 2027-03-15", unresolved],
+    ["w/c 2027-03-15", unresolved],
+    ["week commencing 2027-03-15", unresolved],
+    ["week beginning March 15, 2027", unresolved],
+    ["week 2027-03-15", unresolved],
+    ["wk 2027-03-15", unresolved],
+    ["w/c tomorrow", unresolved],
+    ["week ending 2027-03-15", unresolved],
+    ["w/e 2027-03-15", unresolved],
+    ["W/E 2027-03-15", unresolved],
+    ["Week Ending March 15, 2027", unresolved],
+    ["w/e tomorrow", unresolved],
+  ]);
+  describe("T4b R1-5: hyphenated and spaced forms", () => {
+    run([
+      ["week-ending 2027-03-15", unresolved],
+      ["week-commencing 2027-03-15", unresolved],
+      ["week-beginning 2027-03-15", unresolved],
+      ["w / c 2027-03-15", unresolved],
+      ["w / e 2027-03-15", unresolved],
+    ]);
+  });
+});
+
+describe("T4b C5: more hedges", () => {
+  // `in about 2 weeks` is already pinned in C11 / S2.
+  run([
+    ["about 2027-03-15", unresolved],
+    ["roughly tomorrow", unresolved],
+    ["circa March 15, 2027", unresolved],
+    ["ca. 2027-03-15", unresolved],
+    ["c. 2027-03-15", unresolved],
+    ["est. 2027-03-15", unresolved],
+    ["estimated 2027-03-15", unresolved],
+    ["maybe 2027-03-15", unresolved],
+    ["possibly 2027-03-15", unresolved],
+    ["perhaps 2027-03-15", unresolved],
+    ["probably 2027-03-15", unresolved],
+    ["hopefully 2027-03-15", unresolved],
+    ["2027-03-15?", unresolved],
+    ["2027-03-15 ?", unresolved],
+    ["+/- 2027-03-15", unresolved],
+    ["2027-03-15 +/- 2 days", unresolved],
+    [`${PLUS_MINUS} 2027-03-15`, unresolved],
+    [`2027-03-15 ${PLUS_MINUS} 2 days`, unresolved],
+    ["ABOUT 2027-03-15", unresolved],
+    ["item c. ships 2027-03-15", resolved("2027-03-15")],
+  ]);
+  describe("T4b R1-3: c., ca. and est. directly before a date", () => {
+    run([
+      ["c.2027-03-15", unresolved],
+      ["ca.2027-03-15", unresolved],
+      ["est.2027-03-15", unresolved],
+      ["c.March 15, 2027", unresolved],
+    ]);
+  });
+  describe("T4b R1-7: a question mark directly after a date or offset", () => {
+    run([
+      ["2027-03-15? Thanks", unresolved],
+      ["2027-03-15?)", unresolved],
+      ["2027-03-15 (?)", unresolved],
+      [`2027-03-15${FULLWIDTH_QUESTION}`, unresolved],
+      [`2027-03-15${FULLWIDTH_QUESTION} Thanks`, unresolved],
+      [`tomorrow${FULLWIDTH_QUESTION}`, unresolved],
+      ["tomorrow? Thanks", unresolved],
+    ]);
+  });
+});
+
+describe("T4b C6: time words next to a date or offset", () => {
+  run([
+    ["2027-03-15 EOD", unresolved],
+    ["tomorrow COB", unresolved],
+    ["2027-03-15 end of day", unresolved],
+    ["2027-03-15 close of business", unresolved],
+    ["2027-03-15 morning", unresolved],
+    ["2027-03-15 afternoon", unresolved],
+    ["2027-03-15 evening", unresolved],
+    ["tonight 2027-03-15", unresolved],
+    ["tomorrow at 10", unresolved],
+    ["2027-03-15 at 10", unresolved],
+    ["2027-03-15 at 10:30", unresolved],
+    ["2027-03-15 by 5pm", unresolved],
+    ["tomorrow by 5pm", unresolved],
+    ["eod tomorrow", unresolved],
+    ["March 15, 2027 Morning", unresolved],
+  ]);
+  describe("T4b R1-6: at N and by N before the start of a date is not a time", () => {
+    run([
+      ["by 15 March 2027", resolved("2027-03-15")],
+      ["by 15/03/2027", resolved("2027-03-15")],
+      ["at 15 March 2027", resolved("2027-03-15")],
+      ["by 15th March 2027", resolved("2027-03-15")],
+      ["by 15 Mar 2027", resolved("2027-03-15")],
+      ["by 5pm 2027-03-15", unresolved],
+      ["at 10 tomorrow", unresolved],
+      ["tomorrow at 10:30", unresolved],
+    ]);
+  });
+});
+
+describe("T4b C7: words that mark an old or replaced date", () => {
+  run([
+    ["2027-03-15 was the original", unresolved],
+    ["2027-03-15 were", unresolved],
+    ["originally 2027-03-15", unresolved],
+    ["previously promised 2027-03-15", unresolved],
+    ["formerly 2027-03-15", unresolved],
+    ["moved from 2027-03-15", unresolved],
+    ["delayed from 2027-03-15", unresolved],
+    ["changed from 2027-03-15", unresolved],
+    ["pushed from 2027-03-15", unresolved],
+    ["slipped from 2027-03-15", unresolved],
+    ["Moved From March 15, 2027", unresolved],
+    ["2027-03-15 instead of tomorrow", unresolved],
+  ]);
+});
+
+describe("T4b C8: a count of time after the PO", () => {
+  // `in 2 weeks after PO` is already pinned in R2-3.
+  const toOrder = ambiguous("relative_to_order");
+  run([
+    ["2 weeks after PO", toOrder],
+    ["2 weeks after the PO", toOrder],
+    ["3 days after PO date", toOrder],
+    ["2 weeks from PO", toOrder],
+    ["2 months after PO", toOrder],
+    ["2 WEEKS AFTER PO", toOrder],
+    ["2 weeks ARO + 1", toOrder],
+  ]);
+});
+
+describe("T4b C9: nothing that resolved starts to resolve differently", () => {
+  run([
+    ["abouts 2027-03-15", resolved("2027-03-15")],
+    ["waste 2027-03-15", resolved("2027-03-15")],
+    ["2027-03-15 waste", resolved("2027-03-15")],
+    ["morningside 2027-03-15", resolved("2027-03-15")],
+    ["2027-03-15 estimate", resolved("2027-03-15")],
+    ["nonstop 2027-03-15", resolved("2027-03-15")],
+    ["exceptional 2027-03-15", resolved("2027-03-15")],
+    ["cobalt 2027-03-15", resolved("2027-03-15")],
+  ]);
+  // The plain rows that resolve today (`2027-03-15`, `March 15, 2027`,
+  // `We can deliver on March 15, 2027 to your dock`, `tomorrow`, `in 2 weeks`)
+  // are already pinned in C1, C2, C8, C12 and R3-5.
+});
+
+describe("T4b C10: purity, linear time, no date stays no_date", () => {
+  run([
+    ["no problem", ambiguous("no_date")],
+    ["maybe", ambiguous("no_date")],
+    ["cancelled", ambiguous("no_date")],
+    ["except that", ambiguous("no_date")],
+  ]);
+
+  it("parses a 100,000-character quote of listed words in linear time", () => {
+    const words = "no maybe about except instead of cancelled was EOD ";
+    const noDate = words.repeat(2000);
+    const withDate = `2027-03-15 ${noDate}`;
+    expect(noDate.length).toBeGreaterThanOrEqual(100_000);
+    let start = performance.now();
+    expect(parseDate(noDate, SENT, TZ)).toEqual(ambiguous("no_date"));
+    expect(performance.now() - start).toBeLessThan(1000);
+    start = performance.now();
+    expect(parseDate(withDate, SENT, TZ)).toEqual(unresolved);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
+  it("parses a 100,000-character day list in linear time", () => {
+    // No two days sit next to the month, so there is no date at all.
+    const noMonthPair = `${"15, ".repeat(25_000)}March 2027`;
+    expect(noMonthPair.length).toBeGreaterThanOrEqual(100_000);
+    let start = performance.now();
+    expect(parseDate(noMonthPair, SENT, TZ)).toEqual(ambiguous("no_date"));
+    expect(performance.now() - start).toBeLessThan(1000);
+    // A real day list: the last two days share the month and year.
+    const realList = `${"15, ".repeat(25_000)}16 March 2027`;
+    expect(realList.length).toBeGreaterThanOrEqual(100_000);
+    start = performance.now();
+    expect(parseDate(realList, SENT, TZ)).toEqual(multiple);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
+  it("keeps no state between calls", () => {
+    const quotes = [
+      "tomorrow + 1",
+      "week ending 2027-03-15",
+      "2027-03-15",
+      "no problem",
+      "15, 16 March 2027",
+      "in 2 weeks",
+    ];
+    const forward = quotes.map((q) => parseDate(q, SENT, TZ));
+    const backward = [...quotes]
+      .reverse()
+      .map((q) => parseDate(q, SENT, TZ))
+      .reverse();
+    expect(backward).toEqual(forward);
+  });
+});

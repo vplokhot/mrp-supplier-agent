@@ -1,14 +1,25 @@
 import type { Decision, Reply, ReplyExtraction } from "@mrp/schemas";
+import type { ResolvedExtraction } from "../parsing/resolve-fields.js";
+import type { UncoveredValue } from "../parsing/uncovered-values.js";
 import type { PoLineMatch, SenderMatch } from "../matching/index.js";
 
 export interface RulesInput {
-  reply: { sentAt: string; foundPoNumbers: Reply["foundPoNumbers"] };
+  reply: {
+    sentAt: string;
+    foundPoNumbers: Reply["foundPoNumbers"];
+    forwarded: boolean;
+    quoteRemoval: "clean" | "uncertain";
+  };
   extraction: Pick<ReplyExtraction, "replyType">;
   senderMatch: SenderMatch;
   /** From matchPoLine; null when the sender did not resolve. */
   poMatch: PoLineMatch | null;
   /** Does the matched line have a pending review item. */
   hasPendingItem: boolean;
+  /** From resolveFields. */
+  resolved: ResolvedExtraction;
+  /** From findUncoveredValues; empty when none. */
+  uncovered: readonly UncoveredValue[];
 }
 
 /** Returns null when the rule does not apply. */

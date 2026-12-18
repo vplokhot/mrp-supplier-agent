@@ -32,6 +32,7 @@ function extraction(overrides: Partial<ReplyExtraction> = {}): ReplyExtraction {
     shipDate: notStated,
     deliverySplits: [],
     acceptanceQuote: null,
+    caveatQuote: null,
     ...overrides,
   };
 }
@@ -694,5 +695,87 @@ describe("C10: deterministic and pure", () => {
     expect(verifyQuotes(structuredClone(ex), structuredClone(src))).toEqual(
       verifyQuotes(ex, src),
     );
+  });
+});
+
+describe("C2: caveatQuote is verified like acceptanceQuote", () => {
+  const caveat = (q: string | null, src: Source) =>
+    verifyQuotes(extraction({ caveatQuote: q }), src);
+
+  it.each<[string, string, Source]>([
+    [
+      "the new message",
+      "currently on backorder",
+      source("We accept. Item is currently on backorder."),
+    ],
+    [
+      "the subject",
+      "delayed a few days",
+      source("hello", { subject: "PO 1001 delayed a few days" }),
+    ],
+    [
+      "the attachment text",
+      "subject to credit approval",
+      source("see attached", {
+        attachmentsText: "Terms: subject to credit approval.",
+      }),
+    ],
+  ])("C2: a caveatQuote found in %s passes", (_label, quote, src) => {
+    expect(caveat(quote, src)).toEqual({ ok: true, failures: [] });
+  });
+
+  it("C2: a null caveatQuote is skipped", () => {
+    expect(caveat(null, source("anything"))).toEqual({
+      ok: true,
+      failures: [],
+    });
+  });
+
+  it("C2: a fabricated caveatQuote is reported at its path", () => {
+    expect(caveat("on backorder", source("we accept the order"))).toEqual({
+      ok: false,
+      failures: [
+        { path: "caveatQuote", quote: "on backorder", reason: "not_found" },
+      ],
+    });
+  });
+
+  it("C2: a caveatQuote found only in the middle of a token fails with mid_token", () => {
+    expect(caveat("order", source("reorder soon"))).toEqual({
+      ok: false,
+      failures: [{ path: "caveatQuote", quote: "order", reason: "mid_token" }],
+    });
+  });
+
+  it.each(["​", " ", "​ ​"])(
+    "C2: a caveatQuote with no visible characters (%j) fails with no_visible_text",
+    (quote) => {
+      expect(caveat(quote, source("a ​ b"))).toEqual({
+        ok: false,
+        failures: [{ path: "caveatQuote", quote, reason: "no_visible_text" }],
+      });
+    },
+  );
+
+  it("C2: acceptanceQuote and caveatQuote failures are both reported", () => {
+    const result = verifyQuotes(
+      extraction({ acceptanceQuote: "we accept", caveatQuote: "backorder" }),
+      source("nothing"),
+    );
+    expect(result.ok).toBe(false);
+    expect(result.failures.map((f) => f.path).sort()).toEqual([
+      "acceptanceQuote",
+      "caveatQuote",
+    ]);
+  });
+
+  it("C2: a good caveatQuote does not hide a bad acceptanceQuote", () => {
+    const result = verifyQuotes(
+      extraction({ acceptanceQuote: "we accept", caveatQuote: "backorder" }),
+      source("item on backorder"),
+    );
+    expect(result.failures).toEqual([
+      { path: "acceptanceQuote", quote: "we accept", reason: "not_found" },
+    ]);
   });
 });

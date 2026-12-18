@@ -45,6 +45,7 @@ const cleanInput = (over: Partial<RulesInput> = {}): RulesInput => ({
     replyType: "confirmation",
     replyTypeQuote: "quote",
     acceptanceQuote: null,
+    caveatQuote: null,
   },
   senderMatch: {
     status: "matched",
@@ -75,11 +76,12 @@ const withType = (
   replyType: ReplyType,
 ): Pick<
   ReplyExtraction,
-  "replyType" | "replyTypeQuote" | "acceptanceQuote"
+  "replyType" | "replyTypeQuote" | "acceptanceQuote" | "caveatQuote"
 > => ({
   replyType,
   replyTypeQuote: "quote",
   acceptanceQuote: null,
+  caveatQuote: null,
 });
 const withLine = (over: Partial<PoLine>): PoLineMatch => ({
   status: "matched",

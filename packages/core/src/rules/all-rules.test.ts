@@ -76,6 +76,7 @@ const ext = (
   replyType,
   replyTypeQuote: "SECRET-QUOTE type",
   acceptanceQuote: null,
+  caveatQuote: null,
   ...over,
 });
 
@@ -126,6 +127,7 @@ const accepted = (over: Parameters<typeof input>[0] = {}): RulesInput =>
   input({
     extraction: ext("confirmation", {
       acceptanceQuote: "SECRET-QUOTE accepted",
+      caveatQuote: null,
     }),
     ...over,
   });
@@ -642,6 +644,229 @@ const orderTable: Row[] = [
   ],
 ];
 
+const CAVEAT = "SECRET-CAVEAT";
+const CAVEAT_REASON = "R6: the reply carries a caveat to the confirmation.";
+const R6_CAVEAT = esc("R6", CAVEAT_REASON);
+const withCaveat = (i: RulesInput): RulesInput => ({
+  ...i,
+  extraction: { ...i.extraction, caveatQuote: CAVEAT },
+});
+
+/** Clean confirmations and date changes, with the decision they get today. */
+const caveatInputs: [name: string, make: () => RulesInput, today: Decision][] =
+  [
+    [
+      "open line, equal date",
+      () => dated("2027-03-10", "confirmation"),
+      r14Open("2027-03-10"),
+    ],
+    [
+      "confirmed line, equal date",
+      () =>
+        dated("2027-03-10", "confirmation", { line: { status: "confirmed" } }),
+      R14_ACK,
+    ],
+    ["acceptance only", () => accepted(), r14Open("2027-03-10")],
+    [
+      "acceptance only on a confirmed line",
+      () => accepted({ line: { status: "confirmed" } }),
+      R14_ACK,
+    ],
+    [
+      "date_change +1 day",
+      () => dated("2027-03-11", "date_change"),
+      r13("1 day", "2027-03-11"),
+    ],
+    [
+      "date_change exactly thresholdDays later",
+      () => dated("2027-03-13", "date_change"),
+      r13("3 days", "2027-03-13"),
+    ],
+  ];
+
+describe("C6: a caveat gives R6, never R13 or R14", () => {
+  it.each(caveatInputs)(
+    "C6: %s without a caveat is unchanged",
+    (_n, make, today) => {
+      expect(decide(make(), allRules)).toEqual(today);
+    },
+  );
+
+  it.each(caveatInputs)("C6: %s with a caveat gives R6", (_n, make) => {
+    const d = decide(withCaveat(make()), allRules);
+    expect(d).toEqual(R6_CAVEAT);
+    expect(d.outcome).toBe("escalate");
+    expect(d.ruleId).not.toBe("R13");
+    expect(d.ruleId).not.toBe("R14");
+  });
+});
+
+const caveatOrder: Row[] = [
+  // Earlier R6 checks keep their own reasons.
+  [
+    "C7: forwarded with a caveat keeps the forwarded reason",
+    withCaveat(
+      accepted({
+        reply: {
+          sentAt: "2027-02-01T10:00:00Z",
+          foundPoNumbers: [{ number: "PO-12345", kind: "labelled" }],
+          forwarded: true,
+          quoteRemoval: "clean",
+        },
+      }),
+    ),
+    esc("R6", "R6: the reply is a forwarded email."),
+  ],
+  [
+    "C7: uncertain quote removal with a caveat keeps its reason",
+    withCaveat(
+      accepted({
+        reply: {
+          sentAt: "2027-02-01T10:00:00Z",
+          foundPoNumbers: [{ number: "PO-12345", kind: "labelled" }],
+          forwarded: false,
+          quoteRemoval: "uncertain",
+        },
+      }),
+    ),
+    esc("R6", "R6: quoted text could not be removed with certainty."),
+  ],
+  [
+    "C7: an ambiguous field with a caveat keeps the ambiguity reason",
+    withCaveat(
+      dated("2027-03-10", "confirmation", {
+        resolved: {
+          quantity: amb,
+          ambiguities: [{ field: "quantity", reason: "parser detail SECRET" }],
+        },
+      }),
+    ),
+    esc("R6", "R6: ambiguous fields: quantity."),
+  ],
+  [
+    "C7: an uncovered value with a caveat keeps the uncovered reason",
+    withCaveat(
+      accepted({
+        uncovered: [{ kind: "number", source: "newMessage", text: "7" }],
+      }),
+    ),
+    esc("R6", "R6: the reply holds 1 value(s) that no quote covers."),
+  ],
+  // The caveat check comes before R7 to R12.
+  [
+    "C7: a later date past the threshold with a caveat gives R6, not R12",
+    withCaveat(dated("2027-03-14", "date_change")),
+    R6_CAVEAT,
+  ],
+  [
+    "C7: an earlier date with a caveat gives R6, not R10",
+    withCaveat(dated("2027-03-09", "date_change")),
+    R6_CAVEAT,
+  ],
+  [
+    "C7: a work-order conflict with a caveat gives R6, not R11",
+    withCaveat(
+      dated("2027-03-11", "date_change", {
+        demand: [wo({ needDate: "2027-03-11" })],
+      }),
+    ),
+    R6_CAVEAT,
+  ],
+  [
+    "C7: a changed price with a caveat gives R6, not R7, and no proposed change",
+    withCaveat(
+      dated("2027-03-10", "confirmation", {
+        resolved: { unitPrice: rv(1300) },
+      }),
+    ),
+    R6_CAVEAT,
+  ],
+  [
+    "C7: a changed quantity on a date_change with a caveat gives R6, not R8",
+    withCaveat(
+      dated("2027-03-10", "date_change", { resolved: { quantity: rv(600) } }),
+    ),
+    R6_CAVEAT,
+  ],
+  [
+    "C7: a delivery split with a caveat gives R6, not R8",
+    withCaveat(
+      dated("2027-03-10", "confirmation", {
+        resolved: {
+          deliverySplits: [{ quantity: rv(250), date: rv("2027-03-10") }],
+        },
+      }),
+    ),
+    R6_CAVEAT,
+  ],
+  [
+    "C7: a USD line with a caveat gives R6, not R7",
+    withCaveat(
+      dated("2027-03-11", "date_change", { line: { currency: "USD" } }),
+    ),
+    R6_CAVEAT,
+  ],
+];
+
+describe("C7: order with a caveat", () => {
+  it.each(caveatOrder)("%s", (_n, i, expected) => {
+    const d = decide(i, allRules);
+    expect(d).toEqual(expected);
+    expect(DecisionSchema.safeParse(d).success).toBe(true);
+  });
+
+  it("C7: R1 to R5 still win over the caveat (every R1 to R5 row of the table)", () => {
+    const rows = table.filter(([, , d]) =>
+      ["R1", "R2", "R3", "R4", "R5"].includes(d.ruleId),
+    );
+    expect(rows.length).toBeGreaterThanOrEqual(5);
+    for (const [, i, expected] of rows) {
+      expect(decide(withCaveat(i), allRules)).toEqual(expected);
+    }
+  });
+
+  it("C7: a caveat on a confirmation or date_change gives R6 unless R1 to R6 already decide", () => {
+    for (const [, i, expected] of [...table, ...orderTable]) {
+      const d = decide(withCaveat(i), allRules);
+      const early = ["R1", "R2", "R3", "R4", "R5", "R6"].includes(
+        expected.ruleId,
+      );
+      const type = i.extraction.replyType;
+      if (early) {
+        expect(d).toEqual(expected);
+      } else if (type === "confirmation" || type === "date_change") {
+        expect(d).toEqual(R6_CAVEAT);
+      }
+    }
+  });
+
+  it("C7/R6 scope: other reply types keep today's decision with a caveat", () => {
+    const others = [
+      "quantity_change",
+      "price_change",
+      "partial_shipment",
+      "irrelevant",
+      "other",
+    ] as const;
+    for (const [, i] of [...table, ...orderTable]) {
+      if (!others.some((t) => t === i.extraction.replyType)) continue;
+      expect(decide(withCaveat(i), allRules)).toEqual(decide(i, allRules));
+    }
+  });
+
+  it("C7: a price_change with a caveat keeps R7 and its proposed change", () => {
+    const i = withCaveat(
+      input({
+        extraction: ext("price_change"),
+        resolved: { unitPrice: rv(1300) },
+      }),
+    );
+    const d = decide(i, allRules);
+    expect(d.ruleId).toBe("R7");
+    expect(d.proposedChange).toEqual({ unitPrice: 1300 });
+  });
+});
+
 describe("order", () => {
   it.each(orderTable)("C11: %s", (_n, i, expected) => {
     expect(decide(i, allRules)).toEqual(expected);
@@ -933,77 +1158,82 @@ describe("C13: grid over the whole engine", () => {
                       for (const quoted of [true, false])
                         for (const date of dates)
                           for (const status of ["open", "confirmed"] as const)
-                            for (const accept of [false, true]) {
-                              const senderOk = sender.status === "matched";
-                              const lineOk = senderOk && poOk;
-                              const i = input({
-                                extraction: ext(type, {
-                                  replyTypeQuote: quoted
-                                    ? "SECRET-QUOTE type"
-                                    : null,
-                                  acceptanceQuote: accept
-                                    ? "SECRET-QUOTE ok"
-                                    : null,
-                                }),
-                                senderMatch: sender,
-                                poMatch: !senderOk
-                                  ? null
-                                  : poOk
-                                    ? {
-                                        status: "matched",
-                                        line: line({
-                                          currency,
-                                          status,
-                                          lastAppliedReplyAt: older
-                                            ? "2027-02-02T10:00:00Z"
-                                            : null,
-                                        }),
-                                      }
-                                    : unmatchedPo("unknown_po"),
-                                hasPendingItem: pending,
-                                reply: {
-                                  sentAt: "2027-02-01T10:00:00Z",
-                                  foundPoNumbers: [
-                                    { number: "PO-12345", kind: "labelled" },
-                                  ],
-                                  ...rs,
-                                },
-                                uncovered: uncovered
-                                  ? [
-                                      {
-                                        kind: "number",
-                                        source: "newMessage",
-                                        text: "7",
-                                      },
-                                    ]
-                                  : [],
-                                resolved: {
-                                  promisedDate: date === null ? NS : rv(date),
-                                  ambiguities: ambiguous
+                            for (const accept of [false, true])
+                              for (const caveat of [false, true]) {
+                                const senderOk = sender.status === "matched";
+                                const lineOk = senderOk && poOk;
+                                const i = input({
+                                  extraction: ext(type, {
+                                    replyTypeQuote: quoted
+                                      ? "SECRET-QUOTE type"
+                                      : null,
+                                    acceptanceQuote: accept
+                                      ? "SECRET-QUOTE ok"
+                                      : null,
+                                    caveatQuote: caveat
+                                      ? "SECRET-CAVEAT"
+                                      : null,
+                                  }),
+                                  senderMatch: sender,
+                                  poMatch: !senderOk
+                                    ? null
+                                    : poOk
+                                      ? {
+                                          status: "matched",
+                                          line: line({
+                                            currency,
+                                            status,
+                                            lastAppliedReplyAt: older
+                                              ? "2027-02-02T10:00:00Z"
+                                              : null,
+                                          }),
+                                        }
+                                      : unmatchedPo("unknown_po"),
+                                  hasPendingItem: pending,
+                                  reply: {
+                                    sentAt: "2027-02-01T10:00:00Z",
+                                    foundPoNumbers: [
+                                      { number: "PO-12345", kind: "labelled" },
+                                    ],
+                                    ...rs,
+                                  },
+                                  uncovered: uncovered
                                     ? [
                                         {
-                                          field: "quantity",
-                                          reason: "parser detail SECRET",
+                                          kind: "number",
+                                          source: "newMessage",
+                                          text: "7",
                                         },
                                       ]
                                     : [],
-                                },
-                              });
-                              out.push({
-                                i,
-                                type,
-                                clean:
-                                  lineOk &&
-                                  !pending &&
-                                  !older &&
-                                  !rs.forwarded &&
-                                  rs.quoteRemoval === "clean" &&
-                                  !uncovered &&
-                                  !ambiguous &&
-                                  currency === "CAD" &&
-                                  quoted,
-                              });
-                            }
+                                  resolved: {
+                                    promisedDate: date === null ? NS : rv(date),
+                                    ambiguities: ambiguous
+                                      ? [
+                                          {
+                                            field: "quantity",
+                                            reason: "parser detail SECRET",
+                                          },
+                                        ]
+                                      : [],
+                                  },
+                                });
+                                out.push({
+                                  i,
+                                  type,
+                                  clean:
+                                    lineOk &&
+                                    !pending &&
+                                    !older &&
+                                    !rs.forwarded &&
+                                    rs.quoteRemoval === "clean" &&
+                                    !uncovered &&
+                                    !ambiguous &&
+                                    currency === "CAD" &&
+                                    quoted &&
+                                    !caveat,
+                                });
+                              }
     return out;
   };
 
@@ -1058,6 +1288,39 @@ describe("C14: purity", () => {
     for (const [, i] of [...table, ...orderTable]) {
       const reason = decide(i, allRules).reason;
       expect(reason).not.toMatch(/secret|part-id|PO-12345|\baccepted\b/i);
+    }
+  });
+
+  it("C9: a SECRET-CAVEAT sentinel appears in no reason or change", () => {
+    let withReasons = 0;
+    for (const [, i] of [...table, ...orderTable, ...caveatOrder]) {
+      const d = decide(withCaveat(i), allRules);
+      expect(d.reason).not.toContain("SECRET");
+      expect(JSON.stringify(d)).not.toContain("SECRET-CAVEAT");
+      withReasons++;
+    }
+    for (const [, make] of caveatInputs) {
+      expect(
+        JSON.stringify(decide(withCaveat(make()), allRules)),
+      ).not.toContain("CAVEAT");
+    }
+    expect(withReasons).toBeGreaterThan(40);
+  });
+
+  it("C11: a frozen input with a caveat works, is not modified, and repeats", () => {
+    for (const [, make] of caveatInputs) {
+      const i = withCaveat(make());
+      const copy = structuredClone(i);
+      const deepFreeze = (o: unknown): void => {
+        if (typeof o === "object" && o !== null) {
+          Object.values(o).forEach(deepFreeze);
+          Object.freeze(o);
+        }
+      };
+      deepFreeze(i);
+      expect(decide(i, allRules)).toEqual(R6_CAVEAT);
+      expect(decide(i, allRules)).toEqual(R6_CAVEAT);
+      expect(i).toEqual(copy);
     }
   });
 });

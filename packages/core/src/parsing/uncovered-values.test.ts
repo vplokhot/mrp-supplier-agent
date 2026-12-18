@@ -46,6 +46,7 @@ function extraction(overrides: Partial<ReplyExtraction> = {}): ReplyExtraction {
     shipDate: none,
     deliverySplits: [],
     acceptanceQuote: null,
+    caveatQuote: null,
     ...overrides,
   };
 }

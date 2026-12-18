@@ -68,6 +68,7 @@ const input = (
       replyType: "confirmation",
       replyTypeQuote: "SECRET-QUOTE we confirm",
       acceptanceQuote: "SECRET-QUOTE accepted",
+      caveatQuote: null,
     },
     senderMatch: {
       status: "matched",
@@ -91,6 +92,7 @@ const ext = (
   replyType,
   replyTypeQuote: "SECRET-QUOTE type",
   acceptanceQuote: null,
+  caveatQuote: null,
   ...over,
 });
 
@@ -688,5 +690,75 @@ describe("autoRules: decisions and purity", () => {
     for (const i of sample()) {
       expect(run(i)).toEqual(run(i));
     }
+  });
+});
+
+describe("autoRules: a caveat blocks R13 and R14 (C5)", () => {
+  const withCaveat = (i: RulesInput): RulesInput => ({
+    ...i,
+    extraction: { ...i.extraction, caveatQuote: "SECRET-CAVEAT" },
+  });
+
+  const rows: [string, () => RulesInput][] = [
+    ["R13: date_change 1 day later", () => dated("2027-03-11")],
+    ["R13: date_change exactly the threshold later", () => dated("2027-03-13")],
+    [
+      "R13: confirmation 1 day later",
+      () => dated("2027-03-11", "confirmation"),
+    ],
+    [
+      "R13: confirmation exactly the threshold later",
+      () => dated("2027-03-13", "confirmation"),
+    ],
+    [
+      "R13: threshold 1, date_change exactly 1 day later",
+      () => dated("2027-03-11", "date_change", { thresholdDays: 1 }),
+    ],
+    ["R14: open line, equal date", () => dated("2027-03-10", "confirmation")],
+    [
+      "R14: confirmed line, equal date",
+      () =>
+        dated("2027-03-10", "confirmation", { line: { status: "confirmed" } }),
+    ],
+    ["R14: open line, acceptance only", () => accepted()],
+    [
+      "R14: confirmed line, acceptance only",
+      () => accepted({ line: { status: "confirmed" } }),
+    ],
+    [
+      "R14: no promised date, acceptance only",
+      () => accepted({ line: { promisedDate: null } }),
+    ],
+  ];
+
+  it.each(rows)("C5: %s fires without a caveat (control)", (_n, make) => {
+    expect(run(make())).not.toBeNull();
+  });
+
+  it.each(rows)("C5: %s returns null with a caveat", (_n, make) => {
+    expect(run(withCaveat(make()))).toBeNull();
+  });
+
+  it.each(rows)(
+    "C5: %s, each rule alone, returns null with a caveat",
+    (_n, make) => {
+      for (const rule of autoRules) {
+        expect(rule(withCaveat(make()))).toBeNull();
+      }
+    },
+  );
+
+  it("C5: a frozen input with a caveat works and is not modified", () => {
+    const i = withCaveat(accepted());
+    const copy = structuredClone(i);
+    const deepFreeze = (o: unknown): void => {
+      if (typeof o === "object" && o !== null) {
+        Object.values(o).forEach(deepFreeze);
+        Object.freeze(o);
+      }
+    };
+    deepFreeze(i);
+    expect(run(i)).toBeNull();
+    expect(i).toEqual(copy);
   });
 });

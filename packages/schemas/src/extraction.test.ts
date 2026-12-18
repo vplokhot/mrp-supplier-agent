@@ -35,6 +35,7 @@ const validExtraction = () => ({
   shipDate: notStated,
   deliverySplits: [],
   acceptanceQuote: null,
+  caveatQuote: null,
 });
 
 const validDecision = () => ({
@@ -122,9 +123,9 @@ describe("C2: strict objects, all keys required", () => {
         false,
       );
       const withNull = { ...validExtraction(), [key]: null };
-      // replyTypeQuote null is also rejected for date_change (C6); acceptanceQuote null is covered separately
+      // replyTypeQuote null is also rejected for date_change (C6); acceptanceQuote and caveatQuote are nullable
       expect(ReplyExtractionSchema.safeParse(withNull).success).toBe(
-        key === "acceptanceQuote",
+        key === "acceptanceQuote" || key === "caveatQuote",
       );
     },
   );
@@ -134,6 +135,7 @@ describe("C2: strict objects, all keys required", () => {
       ReplyExtractionSchema.safeParse({
         ...validExtraction(),
         acceptanceQuote: null,
+        caveatQuote: null,
       }).success,
     ).toBe(true);
     expect(
@@ -638,5 +640,67 @@ describe("C13: proposedChange per outcome and rule", () => {
     expect(parse("set_aside", "R1", null)).toBe(true);
     expect(parse("set_aside", "R1", dateChange)).toBe(false);
     expect(parse("set_aside", "R1", { unitPrice: 100 })).toBe(false);
+  });
+});
+
+describe("C1: caveatQuote", () => {
+  const replyTypes = [
+    "confirmation",
+    "date_change",
+    "quantity_change",
+    "price_change",
+    "partial_shipment",
+    "irrelevant",
+    "other",
+  ];
+  const parse = (over: Record<string, unknown>) =>
+    ReplyExtractionSchema.safeParse({ ...validExtraction(), ...over }).success;
+
+  it.each(replyTypes)(
+    "C1: accepts null and a non-blank string for replyType %s",
+    (replyType) => {
+      expect(parse({ replyType, caveatQuote: null })).toBe(true);
+      expect(parse({ replyType, caveatQuote: "currently on backorder" })).toBe(
+        true,
+      );
+    },
+  );
+
+  it("C1: the result carries the caveatQuote through", () => {
+    const parsed = ReplyExtractionSchema.parse({
+      ...validExtraction(),
+      caveatQuote: "delayed a few days",
+    });
+    expect(parsed.caveatQuote).toBe("delayed a few days");
+  });
+
+  it.each(replyTypes)(
+    "C1: rejects a missing caveatQuote key for replyType %s",
+    (replyType) => {
+      const input = omit({ ...validExtraction(), replyType }, "caveatQuote");
+      expect(ReplyExtractionSchema.safeParse(input).success).toBe(false);
+    },
+  );
+
+  it("C1: rejects an undefined caveatQuote", () => {
+    expect(parse({ caveatQuote: undefined })).toBe(false);
+  });
+
+  it.each(["", " ", "   ", "\t", "\n", " \r\n\t "])(
+    "C1: rejects blank caveatQuote %j",
+    (q) => {
+      expect(parse({ caveatQuote: q })).toBe(false);
+    },
+  );
+
+  it.each([1, 0, true, false, {}, ["a"], [], Number.NaN])(
+    "C1: rejects non-string caveatQuote %j",
+    (v) => {
+      expect(parse({ caveatQuote: v })).toBe(false);
+    },
+  );
+
+  it("C1: still rejects unknown keys next to caveatQuote", () => {
+    expect(parse({ caveatQuote: null, caveat: "x" })).toBe(false);
   });
 });

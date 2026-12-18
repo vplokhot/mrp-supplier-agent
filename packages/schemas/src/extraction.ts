@@ -58,6 +58,7 @@ export const ReplyExtractionSchema = z
     shipDate: ExtractedFieldSchema,
     deliverySplits: z.array(DeliverySplitSchema),
     acceptanceQuote: quote.nullable(),
+    caveatQuote: quote.nullable(),
   })
   .refine(
     (extraction) =>

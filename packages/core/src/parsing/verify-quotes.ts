@@ -175,6 +175,7 @@ export function verifyQuotes(
     verify(`deliverySplits[${String(i)}].date`, split.date);
   });
   verify("acceptanceQuote", extraction.acceptanceQuote);
+  verify("caveatQuote", extraction.caveatQuote);
 
   return { ok: failures.length === 0, failures };
 }

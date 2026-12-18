@@ -17,7 +17,7 @@ export interface RulesInput {
   };
   extraction: Pick<
     ReplyExtraction,
-    "replyType" | "replyTypeQuote" | "acceptanceQuote"
+    "replyType" | "replyTypeQuote" | "acceptanceQuote" | "caveatQuote"
   >;
   senderMatch: SenderMatch;
   /** From matchPoLine; null when the sender did not resolve. */

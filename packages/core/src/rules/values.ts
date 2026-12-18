@@ -63,7 +63,7 @@ function ambiguousStateNames(resolved: ResolvedExtraction): FieldName[] {
 }
 
 /** R6: anything ambiguous goes to a human. */
-const r6: Rule = ({ reply, resolved, uncovered, poMatch }) => {
+const r6: Rule = ({ reply, resolved, uncovered, poMatch, extraction }) => {
   if (reply.forwarded) {
     return escalate("R6", "R6: the reply is a forwarded email.");
   }
@@ -102,6 +102,16 @@ const r6: Rule = ({ reply, resolved, uncovered, poMatch }) => {
     return escalate(
       "R6",
       `R6: the reply holds ${String(uncovered.length)} value(s) that no quote covers.`,
+    );
+  }
+  if (
+    (extraction.replyType === "confirmation" ||
+      extraction.replyType === "date_change") &&
+    extraction.caveatQuote !== null
+  ) {
+    return escalate(
+      "R6",
+      "R6: the reply carries a caveat to the confirmation.",
     );
   }
   return null;

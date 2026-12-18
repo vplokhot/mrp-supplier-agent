@@ -61,6 +61,7 @@ const input = (
       replyType: "confirmation",
       replyTypeQuote: "quote",
       acceptanceQuote: null,
+      caveatQuote: null,
     },
     senderMatch: {
       status: "matched",
@@ -302,6 +303,7 @@ describe("R8", () => {
         replyType: "partial_shipment",
         replyTypeQuote: "quote",
         acceptanceQuote: null,
+        caveatQuote: null,
       },
     });
     expect(run(i)).toEqual(esc("R8", "R8: the reply is a partial shipment."));
@@ -313,6 +315,7 @@ describe("R8", () => {
         replyType: "partial_shipment",
         replyTypeQuote: "quote",
         acceptanceQuote: null,
+        caveatQuote: null,
       },
       resolved: { quantity: rv(300) },
     });
@@ -487,6 +490,7 @@ describe("proposedChange", () => {
           replyType: "partial_shipment",
           replyTypeQuote: "quote",
           acceptanceQuote: null,
+          caveatQuote: null,
         },
         resolved: { unitPrice: rv(1300) },
       }),
@@ -555,6 +559,7 @@ describe("order across rules", () => {
         replyType: "partial_shipment",
         replyTypeQuote: "quote",
         acceptanceQuote: null,
+        caveatQuote: null,
       },
       resolved: {
         currency: rv("USD"),
@@ -576,6 +581,7 @@ describe("order across rules", () => {
           replyType: "irrelevant" as const,
           replyTypeQuote: "quote",
           acceptanceQuote: null,
+          caveatQuote: null,
         },
         reply: {
           sentAt: "2027-02-01T10:00:00Z",
@@ -674,6 +680,7 @@ function grid(): RulesInput[] {
                             replyType,
                             replyTypeQuote: "quote",
                             acceptanceQuote: null,
+                            caveatQuote: null,
                           },
                           uncovered: unc,
                           resolved: {
@@ -848,6 +855,7 @@ describe("R7 line currency (pre-T13 C1 to C3)", () => {
         replyType: "partial_shipment",
         replyTypeQuote: "quote",
         acceptanceQuote: null,
+        caveatQuote: null,
       },
       resolved: {
         quantity: rv(7),
@@ -976,5 +984,222 @@ describe("R6 ambiguous-state backstop (pre-T13 C4 to C6)", () => {
     const d = run(input({ resolved: { unitPrice: amb, quantity: rv(7) } }));
     expect(DecisionSchema.safeParse(d).success).toBe(true);
     expect(d?.proposedChange).toBeNull();
+  });
+});
+
+const CAVEAT = "SECRET-CAVEAT";
+const CAVEAT_REASON = "R6: the reply carries a caveat to the confirmation.";
+type ReplyTypeName = RulesInput["extraction"]["replyType"];
+
+const withCaveat = (i: RulesInput): RulesInput => ({
+  ...i,
+  extraction: { ...i.extraction, caveatQuote: CAVEAT },
+});
+const typed = (
+  replyType: ReplyTypeName,
+  over: Parameters<typeof input>[0] = {},
+): RulesInput => {
+  const i = input(over);
+  return { ...i, extraction: { ...i.extraction, replyType } };
+};
+
+describe("R6 caveat (C3)", () => {
+  it.each<ReplyTypeName>(["confirmation", "date_change"])(
+    "C3: escalates a %s that carries a caveat, with no proposed change",
+    (replyType) => {
+      expect(run(withCaveat(typed(replyType)))).toEqual(
+        esc("R6", CAVEAT_REASON, null),
+      );
+    },
+  );
+
+  it.each<ReplyTypeName>(["confirmation", "date_change"])(
+    "C3: a %s without a caveat does not fire R6",
+    (replyType) => {
+      expect(run(typed(replyType))).toBeNull();
+    },
+  );
+
+  it("C3: the reason holds no caveat text", () => {
+    const d = run(withCaveat(typed("confirmation")));
+    expect(d?.reason).not.toContain(CAVEAT);
+    expect(JSON.stringify(d)).not.toContain("CAVEAT");
+  });
+
+  it("C3: the decision parses with DecisionSchema", () => {
+    expect(
+      DecisionSchema.safeParse(run(withCaveat(typed("confirmation")))).success,
+    ).toBe(true);
+  });
+
+  it.each<[string, (i: RulesInput) => RulesInput, Decision]>([
+    [
+      "forwarded",
+      (i) => ({ ...i, reply: { ...i.reply, forwarded: true } }),
+      esc("R6", "R6: the reply is a forwarded email."),
+    ],
+    [
+      "uncertain quote removal",
+      (i) => ({ ...i, reply: { ...i.reply, quoteRemoval: "uncertain" } }),
+      esc("R6", "R6: quoted text could not be removed with certainty."),
+    ],
+    [
+      "ambiguous fields",
+      (i) => ({
+        ...i,
+        resolved: {
+          ...i.resolved,
+          quantity: { state: "ambiguous", reason: "x" },
+          ambiguities: [{ field: "quantity", reason: "x" }],
+        },
+      }),
+      esc("R6", "R6: ambiguous fields: quantity."),
+    ],
+    [
+      "a price basis in another unit",
+      (i) => ({
+        ...i,
+        resolved: { ...i.resolved, priceBasis: rv({ uom: "KG" }) },
+      }),
+      esc("R6", "R6: the price is not per the line's unit of measure."),
+    ],
+    [
+      "uncovered values",
+      (i) => ({ ...i, uncovered: [uncovered()] }),
+      esc("R6", "R6: the reply holds 1 value(s) that no quote covers."),
+    ],
+  ])(
+    "C3: an earlier R6 check keeps its own reason (%s)",
+    (_n, mutate, want) => {
+      for (const replyType of ["confirmation", "date_change"] as const) {
+        expect(run(withCaveat(mutate(typed(replyType))))).toEqual(want);
+      }
+    },
+  );
+
+  it("C3: R1 to R5 still come before the caveat check", () => {
+    const all = [...routingRules, ...valueRules];
+    const cases: [Decision["ruleId"], RulesInput][] = [
+      [
+        "R2",
+        {
+          ...withCaveat(typed("confirmation")),
+          senderMatch: { status: "unmatched", reason: "no_supplier" },
+          poMatch: null,
+        },
+      ],
+      [
+        "R3",
+        {
+          ...withCaveat(typed("confirmation")),
+          poMatch: {
+            status: "unmatched",
+            reason: "unknown_po",
+            candidates: [],
+          },
+        },
+      ],
+      ["R4", { ...withCaveat(typed("confirmation")), hasPendingItem: true }],
+    ];
+    for (const [ruleId, i] of cases) {
+      expect(decide(i, all).ruleId).toBe(ruleId);
+    }
+  });
+});
+
+describe("R6 caveat scope (C4)", () => {
+  const others: ReplyTypeName[] = [
+    "quantity_change",
+    "price_change",
+    "partial_shipment",
+    "irrelevant",
+    "other",
+  ];
+  const states: [string, Parameters<typeof input>[0]][] = [
+    ["a clean reply", {}],
+    ["a changed price", { resolved: { unitPrice: rv(1300) } }],
+    ["a changed quantity", { resolved: { quantity: rv(600) } }],
+    ["a changed unit", { resolved: { uom: rv({ kind: "known", uom: "KG" }) } }],
+  ];
+
+  it.each(others.flatMap((t) => states.map(([n, o]) => [t, n, o] as const)))(
+    "C4: %s with %s and a caveat keeps its outcome and proposedChange",
+    (replyType, _n, over) => {
+      const base = typed(replyType, over);
+      expect(run(withCaveat(base))).toEqual(run(base));
+    },
+  );
+
+  it("C4: a price_change with a caveat still gives R7 and its proposed change", () => {
+    const d = run(
+      withCaveat(typed("price_change", { resolved: { unitPrice: rv(1300) } })),
+    );
+    expect(d?.ruleId).toBe("R7");
+    expect(d?.proposedChange).toEqual({ unitPrice: 1300 });
+  });
+
+  it("C4: a partial_shipment with a caveat still gives R8", () => {
+    expect(run(withCaveat(typed("partial_shipment")))?.ruleId).toBe("R8");
+  });
+
+  it("C4: a clean quantity_change, irrelevant or other with a caveat fires nothing here", () => {
+    for (const t of ["quantity_change", "irrelevant", "other"] as const) {
+      expect(run(withCaveat(typed(t)))).toBeNull();
+    }
+  });
+});
+
+describe("R6 caveat comes before R7 to R9 (C7)", () => {
+  it.each<[string, Parameters<typeof input>[0]]>([
+    ["a changed price", { resolved: { unitPrice: rv(1300) } }],
+    ["a changed quantity", { resolved: { quantity: rv(600) } }],
+    ["a changed unit", { resolved: { uom: rv({ kind: "known", uom: "KG" }) } }],
+    ["a USD currency", { resolved: { currency: rv("USD") } }],
+    ["a USD line", { line: { currency: "USD" } }],
+    [
+      "a delivery split",
+      {
+        resolved: {
+          deliverySplits: [{ quantity: rv(250), date: rv("2027-03-10") }],
+        },
+      },
+    ],
+  ])(
+    "C7: a confirmation or date_change with %s and a caveat gives R6",
+    (_n, over) => {
+      for (const replyType of ["confirmation", "date_change"] as const) {
+        expect(run(withCaveat(typed(replyType, over)))).toEqual(
+          esc("R6", CAVEAT_REASON, null),
+        );
+      }
+    },
+  );
+
+  it("C7: a partial_shipment with a caveat is still R8", () => {
+    expect(run(withCaveat(typed("partial_shipment")))?.ruleId).toBe("R8");
+  });
+});
+
+describe("R6 caveat purity (C11)", () => {
+  it("C11: a frozen input works and is not modified", () => {
+    const i = withCaveat(typed("confirmation"));
+    const copy = structuredClone(i);
+    const deepFreeze = (o: unknown): void => {
+      if (typeof o === "object" && o !== null) {
+        Object.values(o).forEach(deepFreeze);
+        Object.freeze(o);
+      }
+    };
+    deepFreeze(i);
+    expect(run(i)).toEqual(esc("R6", CAVEAT_REASON));
+    expect(i).toEqual(copy);
+  });
+
+  it("C10: every caveat decision parses with DecisionSchema", () => {
+    for (const t of ["confirmation", "date_change"] as const) {
+      expect(DecisionSchema.safeParse(run(withCaveat(typed(t)))).success).toBe(
+        true,
+      );
+    }
   });
 });

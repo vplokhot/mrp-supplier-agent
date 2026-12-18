@@ -26,6 +26,7 @@ function anyAmbiguous({ resolved }: RulesInput): boolean {
 /** R13: a small slip later auto-applies the new promised date. */
 const r13: Rule = (input) => {
   const c = compare(input);
+  if (input.extraction.caveatQuote !== null) return null;
   if (c === null || input.poMatch?.status !== "matched") return null;
   if (input.poMatch.line.status === "closed") return null;
   const { replyType, replyTypeQuote } = input.extraction;
@@ -50,6 +51,7 @@ const r13: Rule = (input) => {
 /** R14: a confirmation that matches the line. */
 const r14: Rule = (input) => {
   const c = compare(input); // validates inputs even when no date is stated
+  if (input.extraction.caveatQuote !== null) return null;
   if (input.poMatch?.status !== "matched") return null;
   const { line } = input.poMatch;
   const { resolved, extraction } = input;

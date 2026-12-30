@@ -1636,3 +1636,589 @@ describe("C14: price owners via periodic priceBasis and currency quotes", () => 
     expect(runCases).toBeGreaterThan(20);
   });
 });
+
+// Ordinal day of month that matches a line date (task ordinal-day-covered).
+// Line dates are on the 10th (2027-03-10); the reply states 2027-03-12.
+describe("ordinal day covered by a line date", () => {
+  const onTenth = { requestedDate: "2027-03-10", promisedDate: "2027-03-10" };
+  const stated = { promisedDate: said("2027-03-12") };
+  const withDate = (newMessage: string, over: Scenario = {}): Scenario => ({
+    newMessage,
+    extraction: { replyType: "date_change", ...stated },
+    line: onTenth,
+    ...over,
+  });
+
+  it("C1: the ordinal day of a line date is covered when a promised date is stated", () => {
+    expect(scan(withDate("Deliver on 2027-03-12 instead of the 10th"))).toEqual(
+      [],
+    );
+  });
+
+  it.each(["10th", "10TH", "10Th", "10tH"])(
+    "C1: suffix case %s is covered",
+    (ord) => {
+      expect(
+        scan(withDate(`Deliver on 2027-03-12 instead of the ${ord}`)),
+      ).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["1st", "2027-03-01"],
+    ["2nd", "2027-03-02"],
+    ["3rd", "2027-03-03"],
+    ["21st", "2027-03-21"],
+    ["31st", "2027-03-31"],
+  ])("C1: %s is covered by a line date on that day", (ord, lineDate) => {
+    expect(
+      scan(
+        withDate(`Deliver on 2027-03-12 instead of the ${ord}`, {
+          line: { requestedDate: lineDate, promisedDate: lineDate },
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("C12: a day that matches only the requested date stays uncovered while a promised date is set", () => {
+    expect(
+      scan(
+        withDate("Deliver on 2027-03-12 instead of the 5th", {
+          line: { requestedDate: "2027-03-05", promisedDate: "2027-03-10" },
+        }),
+      ),
+    ).toEqual([num("5")]);
+  });
+
+  it("C1: the promised date's day covers it when the requested date's day differs", () => {
+    expect(
+      scan(
+        withDate("Deliver on 2027-03-12 instead of the 10th", {
+          line: { requestedDate: "2027-03-05", promisedDate: "2027-03-10" },
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it.each([
+    ["the 11th", "11"],
+    ["the 9th", "9"],
+    ["the 1st", "1"],
+    ["the 20th", "20"],
+    ["the 12th", "12"],
+  ])(
+    "C2: %s is not the current promised date's day and stays uncovered",
+    (phrase, token) => {
+      expect(
+        scan(withDate(`Deliver on 2027-03-12 instead of ${phrase}`)),
+      ).toEqual([num(token)]);
+    },
+  );
+
+  it("C2: the day of the line date in a different month still matches by day only", () => {
+    // 2027-04-10 has day 10, so "10th" is covered; "11th" is not.
+    const line = { requestedDate: "2027-04-10", promisedDate: "2027-04-10" };
+    expect(scan(withDate("2027-03-12 instead of the 10th", { line }))).toEqual(
+      [],
+    );
+    expect(scan(withDate("2027-03-12 instead of the 11th", { line }))).toEqual([
+      num("11"),
+    ]);
+  });
+
+  it.each([
+    ["not_stated", none],
+    ["ambiguous", said("2027-03-12", "2027-03-13")],
+    ["unresolved", said("soon")],
+  ])(
+    "C3: a %s promised date leaves the matching ordinal uncovered",
+    (_n, promisedDate) => {
+      const out = scan({
+        newMessage: "Will ship 2027-03-12 instead of the 10th",
+        extraction: { replyType: "date_change", promisedDate },
+        line: onTenth,
+      });
+      expect(out).toContainEqual(num("10"));
+    },
+  );
+
+  it("C3: with no promised date the ordinal alone is the only uncovered value", () => {
+    expect(
+      scan({
+        newMessage: "Will ship instead of the 10th",
+        extraction: { replyType: "date_change" },
+        line: onTenth,
+      }),
+    ).toEqual([num("10")]);
+  });
+
+  it("C3: a stated ship date alone does not unlock the cover", () => {
+    const out = scan({
+      newMessage: "Ships 2027-03-12 instead of the 10th",
+      extraction: {
+        replyType: "date_change",
+        shipDate: said("2027-03-12"),
+      },
+      line: onTenth,
+    });
+    expect(out).toContainEqual(num("10"));
+  });
+
+  it.each(["the 10", "10", "on 10", "the 10,"])(
+    "C4: a bare number (%s) with no ordinal suffix stays uncovered",
+    (phrase) => {
+      const out = scan(withDate(`Deliver on 2027-03-12 instead of ${phrase}`));
+      expect(out).toContainEqual(num("10"));
+    },
+  );
+
+  it("C5: only the matching ordinal is dropped; another number is still returned", () => {
+    expect(
+      scan(
+        withDate("Deliver on 2027-03-12 instead of the 10th, plus $99 freight"),
+      ),
+    ).toEqual([num("99")]);
+  });
+
+  it("C5: a second ordinal that does not match is still returned", () => {
+    expect(
+      scan(withDate("Deliver on 2027-03-12 instead of the 10th, now the 12th")),
+    ).toEqual([num("12")]);
+  });
+
+  it("C5: a year-less month-day form stays uncovered beside a matching ordinal", () => {
+    expect(
+      scan(withDate("Deliver March 10th or 2027-03-12 instead of the 10th")),
+    ).toEqual([date("March 10th")]);
+  });
+
+  it("C5: an ordinal in the attachment text is covered and reported by source", () => {
+    expect(
+      scan(
+        withDate("See attached", {
+          attachmentsText:
+            "Deliver on 2027-03-12 instead of the 10th, now moved; fee $99",
+        }),
+      ),
+    ).toEqual([num("99", "attachmentsText")]);
+  });
+
+  it.each([
+    ["0th", "0"],
+    ["00th", "00"],
+    ["32nd", "32"],
+    ["99th", "99"],
+    ["40th", "40"],
+  ])("C6: the out-of-range ordinal %s stays uncovered", (ord, token) => {
+    expect(
+      scan(withDate(`Deliver on 2027-03-12 instead of the ${ord}`)),
+    ).toEqual([num(token)]);
+  });
+
+  it("C7: a null promisedDate uses only the requested date's day", () => {
+    const line = { requestedDate: "2027-03-10", promisedDate: null };
+    expect(scan(withDate("2027-03-12 instead of the 10th", { line }))).toEqual(
+      [],
+    );
+    expect(scan(withDate("2027-03-12 instead of the 11th", { line }))).toEqual([
+      num("11"),
+    ]);
+  });
+
+  it("C7: a null promisedDate does not cover a day that only the promised date would have", () => {
+    const line = { requestedDate: "2027-03-05", promisedDate: null };
+    expect(scan(withDate("2027-03-12 instead of the 10th", { line }))).toEqual([
+      num("10"),
+    ]);
+  });
+
+  it.each([
+    ["confirmation", "Confirmed 2027-03-12 instead of the 10th"],
+    ["other", "Thanks, 2027-03-12 instead of the 10th"],
+    ["irrelevant", "Is it right? 2027-03-12 instead of the 10th"],
+  ] as const)(
+    "C9: a %s reply that states no new date leaves the ordinal uncovered",
+    (replyType, text) => {
+      const out = scan({
+        newMessage: text,
+        extraction: {
+          replyType,
+          acceptanceQuote: replyType === "confirmation" ? "Confirmed" : null,
+        },
+        line: onTenth,
+      });
+      expect(out).toContainEqual(num("10"));
+    },
+  );
+});
+
+// The narrowed cover: lead-in words, what may follow the suffix, and the
+// current promised date only.
+describe("ordinal day cover: lead-ins, endings and other contexts", () => {
+  const scanOn = (
+    newMessage: string,
+    day = "10",
+    promisedDate: string | null = `2027-03-${day}`,
+  ) =>
+    scan({
+      newMessage,
+      extraction: {
+        replyType: "date_change",
+        promisedDate: said("2027-03-12"),
+      },
+      line: { requestedDate: `2027-03-${day}`, promisedDate },
+    });
+
+  it.each([
+    "instead of the",
+    "Instead Of The",
+    "INSTEAD OF THE",
+    "instead  of\tthe",
+    "instead\nof\r\nthe",
+  ])("C1: the lead-in %j covers the matching ordinal", (leadIn) => {
+    expect(scanOn(`Deliver on 2027-03-12 ${leadIn} 10th`)).toEqual([]);
+  });
+
+  it.each([
+    "not the",
+    "Not The",
+    "NOT THE",
+    "not \n the",
+    "was the",
+    "Was The",
+    "WAS THE",
+    "was\t\tthe",
+  ])("C12: the dropped lead-in %j leaves the ordinal uncovered", (leadIn) => {
+    expect(scanOn(`Deliver on 2027-03-12 ${leadIn} 10th`)).toEqual([num("10")]);
+  });
+
+  it.each([
+    "",
+    " ",
+    "   \n\t ",
+    ".",
+    ",",
+    ". ",
+    ".\n",
+    ". Thanks",
+    ", thanks",
+    ",\nthanks",
+    ". Regards, Sam",
+    ", as discussed.",
+    ". Maybe call us",
+  ])("C1: the ending %j after the suffix is covered", (ending) => {
+    expect(
+      scanOn(`Deliver on 2027-03-12 instead of the 10th${ending}`),
+    ).toEqual([]);
+  });
+
+  it("C7: with a null promisedDate the requested date's day is covered after the lead-in", () => {
+    expect(scanOn("2027-03-12 instead of the 10th.", "10", null)).toEqual([]);
+  });
+
+  it.each(["instead of the", "not the", "was the"])(
+    "C7: after %j the requested date is ignored when a promised date is set",
+    (leadIn) => {
+      expect(
+        scan({
+          newMessage: `Deliver on 2027-03-12 ${leadIn} 5th.`,
+          extraction: {
+            replyType: "date_change",
+            promisedDate: said("2027-03-12"),
+          },
+          line: { requestedDate: "2027-03-05", promisedDate: "2027-03-10" },
+        }),
+      ).toEqual([num("5")]);
+    },
+  );
+
+  // Every one of these must be flagged: [text, day of the line date].
+  const flagged: [string, string][] = [
+    // Listed in C12.
+    ["May the 10th", "10"],
+    ["the 10th in May", "10"],
+    ["the 10th, May", "10"],
+    ["cut by a 10th", "10"],
+    ["1st shipment", "01"],
+    ["rest on the 10th business day", "10"],
+    ["$10th", "10"],
+    ["-10th", "10"],
+    ["cannot the 10th", "10"],
+    ["instead of the 10th please", "10"],
+    // No lead-in, or a near miss of one.
+    ["10th", "10"],
+    ["the 10th", "10"],
+    ["on the 10th.", "10"],
+    ["May the 10th.", "10"],
+    ["instead of 10th", "10"],
+    ["instead of a 10th", "10"],
+    ["instead the 10th", "10"],
+    ["instead of, the 10th", "10"],
+    ["not a 10th", "10"],
+    ["not, the 10th", "10"],
+    ["cannot the 10th.", "10"],
+    ["knot the 10th", "10"],
+    ["was that 10th", "10"],
+    ["Texas the 10th", "10"],
+    ["was then 10th", "10"],
+    ["not there 10th", "10"],
+    ["instead of the $10th", "10"],
+    ["instead of the -10th", "10"],
+    ["not the #10th", "10"],
+    ["balance on May the 10th", "10"],
+    ["quantity cut by a 10th", "10"],
+    ["1st shipment on 2027-03-03, remainder to follow", "01"],
+    // A lead-in, but something else follows the suffix.
+    ["instead of the 10th in May", "10"],
+    ["instead of the 10th May", "10"],
+    ["instead of the 10th of May", "10"],
+    ["not the 10th business day", "10"],
+    ["was the 10th shipment", "10"],
+    ["not the 1st shipment", "01"],
+    ["instead of the 10th please", "10"],
+    ["instead of the 10th and 11th", "10"],
+    ["instead of the 10th!", "10"],
+    ["instead of the 10th?", "10"],
+    ["instead of the 10th;", "10"],
+    ["instead of the 10th:", "10"],
+    ["instead of the 10th)", "10"],
+    ["instead of the 10th - half only", "10"],
+    ["instead of the 10th-12th", "10"],
+    ["instead of the 10th/11th", "10"],
+    ["instead of the 10th.5", "10"],
+    ["instead of the 10th,000", "10"],
+    ["instead of the 10th.May", "10"],
+    ["instead of the 10th,May", "10"],
+    ["instead of the 10th..", "10"],
+    ["instead of the 10th business day", "10"],
+    ["instead of the 10th shipment", "10"],
+    ["instead of the 1st shipment", "01"],
+  ];
+
+  it.each(flagged)("C12: %j is flagged", (text, day) => {
+    const token = String(Number(day));
+    expect(scanOn(`Deliver on 2027-03-12 ${text}`, day)).toContainEqual(
+      expect.objectContaining({
+        text: expect.stringContaining(token) as string,
+      }),
+    );
+  });
+
+  const months = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Sept",
+    "Oct",
+    "Nov",
+    "Dec",
+    "may",
+    "MAY",
+  ];
+
+  it.each(months)(
+    "C12: the month %s as the next word after a comma or period leaves the ordinal uncovered",
+    (month) => {
+      for (const joint of [", ", ". ", ",\n", ".\n\n"]) {
+        expect(
+          scanOn(`Deliver on 2027-03-12 instead of the 10th${joint}${month}`),
+        ).toContainEqual(num("10"));
+      }
+    },
+  );
+});
+
+describe("ordinal day cover: a lead-in alone does not unlock it", () => {
+  const line = { requestedDate: "2027-03-10", promisedDate: "2027-03-10" };
+
+  it.each([
+    ["not_stated", none],
+    ["ambiguous", said("2027-03-12", "2027-03-13")],
+    ["unresolved", said("soon")],
+  ])(
+    "C3: a %s promised date leaves a led-in ordinal uncovered",
+    (_n, promisedDate) => {
+      expect(
+        scan({
+          newMessage: "Ships 2027-03-12 instead of the 10th.",
+          extraction: { replyType: "date_change", promisedDate },
+          line,
+        }),
+      ).toContainEqual(num("10"));
+    },
+  );
+
+  it.each(["confirmation", "other", "irrelevant"] as const)(
+    "C9: a %s reply that states no new date leaves a led-in ordinal uncovered",
+    (replyType) => {
+      expect(
+        scan({
+          newMessage: "The date is instead of the 10th.",
+          extraction: { replyType },
+          line,
+        }),
+      ).toEqual([num("10")]);
+    },
+  );
+});
+
+describe("ordinal day cover: a month anywhere later in the same text", () => {
+  const onTenth = { requestedDate: "2027-03-10", promisedDate: "2027-03-10" };
+  const base = {
+    extraction: {
+      replyType: "date_change" as const,
+      promisedDate: said("2027-03-12"),
+    },
+    line: onTenth,
+  };
+
+  it.each([
+    "instead of the 10th, in May",
+    "instead of the 10th. Of May",
+    "instead of the 10th, thanks. June",
+    "instead of the 10th. We will confirm the rest in Sept.",
+    "instead of the 10th, as agreed on the call,\nbalance follows\n\nDEC",
+    "instead of the 10th. We may call you",
+    "instead of the 10th, see you (Apr)",
+  ])("C1: %j leaves the ordinal uncovered", (text) => {
+    expect(
+      scan({ ...base, newMessage: `Deliver on 2027-03-12 ${text}` }),
+    ).toContainEqual(num("10"));
+  });
+
+  it("C1: a later month in the attachment text is judged within that text", () => {
+    expect(
+      scan({
+        ...base,
+        newMessage: "See attached",
+        attachmentsText:
+          "Deliver on 2027-03-12 instead of the 10th, moved. June",
+      }),
+    ).toContainEqual(num("10", "attachmentsText"));
+  });
+
+  it.each([
+    [
+      "a month before the ordinal",
+      "In March: 2027-03-12 instead of the 10th.",
+      "",
+    ],
+    ["a month in the other text", "2027-03-12 instead of the 10th.", "June"],
+    [
+      "a word that only starts like a month",
+      "2027-03-12 instead of the 10th. Maybe Marked",
+      "",
+    ],
+  ])("C1: %s does not block the cover", (_n, newMessage, attachmentsText) => {
+    // The bare month may be reported itself; only the ordinal must be covered.
+    expect(scan({ ...base, newMessage, attachmentsText })).not.toContainEqual(
+      num("10"),
+    );
+  });
+});
+
+describe("ordinal day cover: the lead-in directly follows the new date", () => {
+  const scanOn = (
+    newMessage: string,
+    over: {
+      current?: string;
+      stated?: string;
+      quote?: string;
+      attachmentsText?: string;
+    } = {},
+  ) => {
+    const current = over.current ?? "2027-03-10";
+    return scan({
+      newMessage,
+      attachmentsText: over.attachmentsText ?? "",
+      extraction: {
+        replyType: "date_change",
+        promisedDate: said(over.quote ?? over.stated ?? "2027-03-12"),
+      },
+      line: { requestedDate: current, promisedDate: current },
+    });
+  };
+
+  it.each([
+    "Deliver on 2027-03-12 instead of the 10th",
+    "Deliver on 2027-03-12   instead of the 10th",
+    "Deliver on 2027-03-12\ninstead of the 10th",
+    "Deliver on 2027-03-12\t\r\nINSTEAD  OF\nTHE 10TH.",
+    "DELIVER ON 2027-03-12 Instead Of The 10Th, thanks",
+  ])("C1: %j is covered", (text) => {
+    expect(scanOn(text)).toEqual([]);
+  });
+
+  it("C1: a month-name new date before the lead-in is covered", () => {
+    expect(
+      scanOn("Deliver on March 12, 2027 instead of the 10th", {
+        quote: "March 12, 2027",
+      }),
+    ).toEqual([]);
+  });
+
+  it.each([
+    ",",
+    ", ",
+    ".",
+    ". Balance",
+    " Balance",
+    " -",
+    ";",
+    " (",
+    ". The rest in May, not the",
+    " and the rest",
+  ])("C12: %j between the new date and the lead-in blocks the cover", (gap) => {
+    expect(
+      scanOn(`Deliver on 2027-03-12${gap} instead of the 10th`),
+    ).toContainEqual(num("10"));
+  });
+
+  it("C12: a different date before the lead-in leaves the ordinal uncovered", () => {
+    expect(
+      scanOn("Deliver on 2027-03-12, rest 2027-03-20 instead of the 10th"),
+    ).toContainEqual(num("10"));
+    expect(
+      scanOn("Deliver on 2027-03-12, rest 2027-03-10 instead of the 10th"),
+    ).toEqual([num("10")]);
+  });
+
+  it("C1: the date before the lead-in must be covered by the promised date quote", () => {
+    expect(
+      scanOn("Deliver March 12, 2027. Also 2027-03-12 instead of the 10th", {
+        quote: "March 12, 2027",
+      }),
+    ).toContainEqual(num("10"));
+  });
+
+  it("C1: a new date in the other text does not count", () => {
+    expect(
+      scanOn("Deliver on 2027-03-12", {
+        attachmentsText: "instead of the 10th",
+      }),
+    ).toEqual([num("10", "attachmentsText")]);
+  });
+
+  it("C1: a stated date equal to the current promised date covers nothing", () => {
+    expect(
+      scanOn("for 2027-03-10 instead of the 10th", { stated: "2027-03-10" }),
+    ).toEqual([num("10")]);
+  });
+});

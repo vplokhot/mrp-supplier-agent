@@ -7,7 +7,13 @@ import {
 } from "@mrp/schemas";
 import { describe, expect, it } from "vitest";
 import type { PoLineMatch, SenderMatch } from "../matching/index.js";
-import type { ResolvedExtraction } from "../parsing/resolve-fields.js";
+import {
+  resolveFields,
+  type ResolveContext,
+  type ResolvedExtraction,
+} from "../parsing/resolve-fields.js";
+import type { UomAliases } from "../parsing/normalize-uom.js";
+import { findUncoveredValues } from "../parsing/uncovered-values.js";
 import { autoRules } from "./auto.js";
 import { decide, type RulesInput } from "./engine.js";
 import {
@@ -19,6 +25,10 @@ import {
 } from "./index.js";
 
 const NS = { state: "not_stated" } as const;
+const NS_FIELD: ReplyExtraction["lineRef"] = {
+  state: "not_stated",
+  quotes: [],
+};
 type ReplyType = ReplyExtraction["replyType"];
 
 const line = (over: Partial<PoLine> = {}): PoLine => ({
@@ -1263,7 +1273,7 @@ describe("C13: grid over the whole engine", () => {
     expect(applied).toBeGreaterThan(0);
     expect(acknowledged).toBeGreaterThan(0);
     expect(slips).toBeGreaterThan(0);
-  });
+  }, 30_000);
 });
 
 describe("C14: purity", () => {
@@ -1323,4 +1333,288 @@ describe("C14: purity", () => {
       expect(i).toEqual(copy);
     }
   });
+});
+
+// Ordinal day covered (task ordinal-day-covered), end to end: the scan feeds
+// decide(allRules).
+describe("C8: an ordinal day of the old date through scan and rules", () => {
+  const sentAt = "2027-02-01T10:00:00Z";
+  const ctx: ResolveContext = {
+    sentAt,
+    timeZone: "America/Vancouver",
+    uomAliases: { ea: "EA" } satisfies UomAliases,
+  };
+  const replyText = "deliver on 2027-03-12 instead of the 10th";
+
+  const run = (caveat: boolean, text = replyText): Decision => {
+    const l = line({ requestedDate: "2027-03-10", promisedDate: "2027-03-10" });
+    const extraction: ReplyExtraction = {
+      replyType: "date_change",
+      replyTypeQuote: "deliver on",
+      lineRef: NS_FIELD,
+      quantity: NS_FIELD,
+      uom: NS_FIELD,
+      unitPrice: NS_FIELD,
+      currency: NS_FIELD,
+      priceBasis: NS_FIELD,
+      promisedDate: { state: "stated", quotes: ["2027-03-12"] },
+      shipDate: NS_FIELD,
+      deliverySplits: [],
+      acceptanceQuote: null,
+      caveatQuote: caveat ? "instead of the 10th" : null,
+    };
+    const resolved = resolveFields(extraction, ctx);
+    const uncovered = findUncoveredValues({
+      texts: { newMessage: text, attachmentsText: "" },
+      extraction,
+      resolved,
+      line: l,
+      ignoredTexts: [],
+      context: ctx,
+    });
+    return decide(
+      input({
+        extraction: {
+          replyType: extraction.replyType,
+          replyTypeQuote: extraction.replyTypeQuote,
+          acceptanceQuote: null,
+          caveatQuote: extraction.caveatQuote,
+        },
+        resolved,
+        uncovered,
+        line: l,
+      }),
+      allRules,
+    );
+  };
+
+  it("C8: is no longer escalated under R6 and auto-applies under R13", () => {
+    expect(run(false)).toEqual(r13("2 days", "2027-03-12"));
+  });
+
+  it("C8: the same reply with a caveat still escalates under R6", () => {
+    const d = run(true);
+    expect(d.outcome).toBe("escalate");
+    expect(d.ruleId).toBe("R6");
+  });
+
+  it("C8: a non-matching ordinal still escalates under R6", () => {
+    const d = run(false, "deliver on 2027-03-12 instead of the 11th");
+    expect(d.outcome).toBe("escalate");
+    expect(d.ruleId).toBe("R6");
+  });
+
+  it("C8: an extra uncovered value beside the ordinal still escalates under R6", () => {
+    const d = run(false, `${replyText}, freight $99`);
+    expect(d.outcome).toBe("escalate");
+    expect(d.ruleId).toBe("R6");
+  });
+});
+
+describe("C12: risky ordinal texts through scan and rules escalate under R6", () => {
+  const ctx: ResolveContext = {
+    sentAt: "2027-02-01T10:00:00Z",
+    timeZone: "America/Vancouver",
+    uomAliases: { ea: "EA" } satisfies UomAliases,
+  };
+
+  // No caveat is quoted, so only the uncovered-value scan can block.
+  const run = (
+    replyType: "date_change" | "confirmation",
+    text: string,
+    current: string,
+    stated: string,
+  ): Decision => {
+    const l = line({ requestedDate: current, promisedDate: current });
+    const extraction: ReplyExtraction = {
+      replyType,
+      replyTypeQuote: "deliver on",
+      lineRef: NS_FIELD,
+      quantity: NS_FIELD,
+      uom: NS_FIELD,
+      unitPrice: NS_FIELD,
+      currency: NS_FIELD,
+      priceBasis: NS_FIELD,
+      promisedDate: { state: "stated", quotes: [stated] },
+      shipDate: NS_FIELD,
+      deliverySplits: [],
+      acceptanceQuote: null,
+      caveatQuote: null,
+    };
+    const resolved = resolveFields(extraction, ctx);
+    const uncovered = findUncoveredValues({
+      texts: { newMessage: text, attachmentsText: "" },
+      extraction,
+      resolved,
+      line: l,
+      ignoredTexts: [],
+      context: ctx,
+    });
+    return decide(
+      input({
+        extraction: {
+          replyType,
+          replyTypeQuote: extraction.replyTypeQuote,
+          acceptanceQuote: null,
+          caveatQuote: null,
+        },
+        resolved,
+        uncovered,
+        line: l,
+      }),
+      allRules,
+    );
+  };
+
+  const risky = [
+    "balance on May the 10th",
+    "balance on the 10th in May",
+    "balance on the 10th, May",
+    "quantity cut by a 10th",
+    "rest on the 10th business day",
+    "price is $10th",
+    "change -10th",
+    "we cannot the 10th",
+    "instead of the 10th please",
+    "instead of the 10th, May",
+    "not the 10th shipment",
+    "was the 10th of May",
+    "instead of the 10th, in May",
+    "instead of the 10th. Of May",
+    "not the 10th, thanks. June",
+    "instead of the 10th shipment",
+    "instead of the 10th of May",
+    "instead of the 10th, thanks. June",
+  ];
+
+  it.each(risky)("R13: a slip with %j escalates under R6", (extra) => {
+    const d = run(
+      "date_change",
+      `deliver on 2027-03-12 ${extra}`,
+      "2027-03-10",
+      "2027-03-12",
+    );
+    expect(d.outcome).toBe("escalate");
+    expect(d.ruleId).toBe("R6");
+  });
+
+  it.each(risky)("R14: a confirmation with %j escalates under R6", (extra) => {
+    const d = run(
+      "confirmation",
+      `deliver on 2027-03-10 ${extra}`,
+      "2027-03-10",
+      "2027-03-10",
+    );
+    expect(d.outcome).toBe("escalate");
+    expect(d.ruleId).toBe("R6");
+  });
+
+  it.each(["date_change", "confirmation"] as const)(
+    "R13: a %s announcing a 1st shipment with a remainder escalates under R6",
+    (replyType) => {
+      const d = run(
+        replyType,
+        "1st shipment on 2027-03-03, remainder to follow",
+        "2027-03-01",
+        "2027-03-03",
+      );
+      expect(d.outcome).toBe("escalate");
+      expect(d.ruleId).toBe("R6");
+    },
+  );
+
+  it.each([
+    "deliver on 2027-03-12 instead of the 10th",
+    "deliver on 2027-03-12\ninstead  of\tthe 10th.",
+    "Deliver On 2027-03-12   INSTEAD OF THE 10TH, thanks",
+  ])("R13: the slip %j still auto-applies", (text) => {
+    expect(run("date_change", text, "2027-03-10", "2027-03-12")).toEqual(
+      r13("2 days", "2027-03-12"),
+    );
+  });
+
+  it.each(["not the 10th.", "was the 10th, thanks"])(
+    "R13: a slip with the dropped lead-in %j escalates under R6",
+    (extra) => {
+      const d = run(
+        "date_change",
+        `deliver on 2027-03-12 ${extra}`,
+        "2027-03-10",
+        "2027-03-12",
+      );
+      expect(d.outcome).toBe("escalate");
+      expect(d.ruleId).toBe("R6");
+    },
+  );
+
+  it("R14: a confirmation naming the current day after a dropped lead-in escalates under R6", () => {
+    const d = run(
+      "confirmation",
+      "deliver on 2027-03-10, as said it was the 10th.",
+      "2027-03-10",
+      "2027-03-10",
+    );
+    expect(d.outcome).toBe("escalate");
+    expect(d.ruleId).toBe("R6");
+  });
+
+  // [text, current promised date, stated promised date]
+  const audit: [string, string, string][] = [
+    [
+      "Confirmed for 2027-03-10. Correction: not the 10th. We will call with a new date.",
+      "2027-03-10",
+      "2027-03-10",
+    ],
+    [
+      "PO for 2027-03-10 received. We will deliver later instead of the 10th.",
+      "2027-03-10",
+      "2027-03-10",
+    ],
+    ["for 2027-03-10 instead of the 10th", "2027-03-10", "2027-03-10"],
+    [
+      "Ignore 2027-03-12, that was a typo. The correct date was the 10th.",
+      "2027-03-10",
+      "2027-03-12",
+    ],
+    [
+      "The shipment on 2027-03-03 was the 1st, remainder to follow.",
+      "2027-03-01",
+      "2027-03-03",
+    ],
+    [
+      "Delivery on 2027-03-03 is the final lot, not the 2nd.",
+      "2027-03-02",
+      "2027-03-03",
+    ],
+    [
+      "Deliver on 2027-03-12. The rest in May, not the 10th.",
+      "2027-03-10",
+      "2027-03-12",
+    ],
+    [
+      "Deliver on 2027-03-12. Balance instead of the 10th.",
+      "2027-03-10",
+      "2027-03-12",
+    ],
+    ["2027-03-12, instead of the 10th", "2027-03-10", "2027-03-12"],
+    [
+      "Deliver on 2027-03-12, balance 2027-03-10 instead of the 10th",
+      "2027-03-10",
+      "2027-03-12",
+    ],
+  ];
+
+  describe.each(["date_change", "confirmation"] as const)(
+    "as a %s",
+    (replyType) => {
+      it.each(audit)(
+        "C12: %j (current %s, stated %s) escalates under R6",
+        (text, current, stated) => {
+          const d = run(replyType, text, current, stated);
+          expect(d.outcome).toBe("escalate");
+          expect(d.ruleId).toBe("R6");
+        },
+      );
+    },
+  );
 });

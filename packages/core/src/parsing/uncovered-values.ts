@@ -189,12 +189,14 @@ const NUMBER_WORDS = new Set([
   "halves",
 ]);
 const DAY_SUFFIXES = new Set(["st", "nd", "rd", "th"]);
-
+// The words that lead into a covered ordinal day, nearest word first.
+const ORDINAL_LEAD_IN = ["the", "of", "instead"];
 // --- character helpers ------------------------------------------------------
 
 const DIGIT_RE = /^\p{N}$/u;
 const LETTER_RE = /^[\p{L}\p{M}]$/u;
 const ASCII_WORD = /^[A-Za-z]+$/;
+const WHITESPACE = /^\s$/;
 
 const SPACE = 32;
 
@@ -816,12 +818,60 @@ function intervalsFrom(diff: Int32Array): [number, number][] {
   return merged;
 }
 
+// --- ordinal day context ----------------------------------------------------
+
+const spaceAt = (s: string, i: number): boolean => WHITESPACE.test(s[i] ?? "");
+
+// The start of the last month name or abbreviation in the text, or -1.
+function lastMonthStart(s: string): number {
+  let last = -1;
+  let i = 0;
+  while (i < s.length) {
+    const cp = s.codePointAt(i) ?? 0;
+    if (isLetterCp(cp)) {
+      const j = runEnd(s, i);
+      if (monthWordEnd(s, i, j) >= 0) last = i;
+      i = j;
+    } else {
+      i += width(cp);
+    }
+  }
+  return last;
+}
+
+// Where the text before "instead of the" ends, when those whole words, with
+// whitespace around them, lead into `i`; otherwise -1.
+function beforeLeadIn(s: string, i: number): number {
+  let p = i;
+  for (const word of ORDINAL_LEAD_IN) {
+    let end = p;
+    while (end > 0 && spaceAt(s, end - 1)) end -= 1;
+    const start = end - word.length;
+    if (end === p || start < 0 || lowerWord(s, start, end) !== word) return -1;
+    if (touchesWordChar(s, start, end)) return -1;
+    p = start;
+  }
+  let end = p;
+  while (end > 0 && spaceAt(s, end - 1)) end -= 1;
+  return end < p ? end : -1;
+}
+
+// The text ends at `i`, or a "." or "," there is followed by whitespace or the
+// end; trailing whitespace counts as the end.
+function endsClause(s: string, i: number): boolean {
+  if (isJoiner(s[i])) return i + 1 === s.length || spaceAt(s, i + 1);
+  let j = i;
+  while (spaceAt(s, j)) j += 1;
+  return j === s.length;
+}
+
 // --- coverage ---------------------------------------------------------------
 
 interface CoverGroup {
   runs: Run[];
   length: number;
   covers: (kind: Kind, text: string) => boolean;
+  promised: boolean;
 }
 
 const memo = <T>(fn: (key: string) => T): ((key: string) => T) => {
@@ -942,6 +992,35 @@ export function findUncoveredValues(input: UncoveredInput): UncoveredValue[] {
     return p.status === "resolved" && p.date === date;
   };
 
+  // A day of month with an ordinal suffix is covered only as the old date in
+  // "<new date> instead of the 10th": it is the day of the current promised
+  // date, the new date is the resolved promised date, differs from the current
+  // one and is covered by its quote, the ordinal ends its clause, and no month
+  // is named later in the text.
+  const currentDate = line.promisedDate ?? line.requestedDate;
+  const currentDay = Number(currentDate.slice(8, 10));
+  const ordinalDayCovered = (
+    text: string,
+    span: Span,
+    lastMonth: number,
+    promisedDateEnds: Set<number>,
+  ): boolean => {
+    const stated = resolved.promisedDate;
+    if (stated.state !== "resolved" || stated.value === currentDate) {
+      return false;
+    }
+    const digits = text.slice(span.start, span.end);
+    if (digits.length > 2 || Number(digits) !== currentDay) return false;
+    if (!letterAt(text, span.end)) return false;
+    const suffixEnd = runEnd(text, span.end);
+    return (
+      DAY_SUFFIXES.has(lowerWord(text, span.end, suffixEnd)) &&
+      lastMonth < suffixEnd &&
+      endsClause(text, suffixEnd) &&
+      promisedDateEnds.has(beforeLeadIn(text, span.start))
+    );
+  };
+
   const coveredByLine = memo((key: string): boolean => {
     const kind = key.charAt(0);
     const t = key.slice(1);
@@ -959,6 +1038,8 @@ export function findUncoveredValues(input: UncoveredInput): UncoveredValue[] {
   interface Owner {
     quote: string;
     covers: (kind: Kind, text: string) => boolean;
+    // True for the promised date field's own quotes.
+    promised?: boolean;
   }
   const owners: Owner[] = [];
   const quantityOwner = (quote: string, value: number): void => {
@@ -973,9 +1054,10 @@ export function findUncoveredValues(input: UncoveredInput): UncoveredValue[] {
       covers: (kind, t) => kind === "number" && isPrice(t, cents),
     });
   };
-  const dateOwner = (quote: string, date: string): void => {
+  const dateOwner = (quote: string, date: string, promised = false): void => {
     owners.push({
       quote,
+      promised,
       covers: (kind, t) =>
         (kind === "date" || kind === "relative_date") && isDate(t, date),
     });
@@ -998,11 +1080,12 @@ export function findUncoveredValues(input: UncoveredInput): UncoveredValue[] {
   const resolvedDate = (
     field: ReplyExtraction["promisedDate"],
     parsed: ResolvedExtraction["promisedDate"],
+    promised = false,
   ): void => {
     if (parsed.state !== "resolved") return;
-    for (const q of field.quotes) dateOwner(q, parsed.value);
+    for (const q of field.quotes) dateOwner(q, parsed.value, promised);
   };
-  resolvedDate(extraction.promisedDate, resolved.promisedDate);
+  resolvedDate(extraction.promisedDate, resolved.promisedDate, true);
   resolvedDate(extraction.shipDate, resolved.shipDate);
   extraction.deliverySplits.forEach((split, i) => {
     const parsed = resolved.deliverySplits[i];
@@ -1077,11 +1160,20 @@ export function findUncoveredValues(input: UncoveredInput): UncoveredValue[] {
       }
       const length = cleanQuote(quoteCache, owner.quote)?.quote.length ?? 0;
       if (runs.length > 0) {
-        groups.push({ runs, length, covers: owner.covers });
+        groups.push({
+          runs,
+          length,
+          covers: owner.covers,
+          promised: owner.promised ?? false,
+        });
       }
     }
 
+    const lastMonth = lastMonthStart(text);
     const fittingByToken = new Map<string, CoverGroup[]>();
+    // Where each date covered by a promised date quote ends; spans come in
+    // order, so a date is recorded before the ordinal that follows it.
+    const promisedDateEnds = new Set<number>();
     for (const span of spans) {
       const value = text.slice(span.start, span.end);
       if (span.kind !== "number_word") {
@@ -1092,8 +1184,16 @@ export function findUncoveredValues(input: UncoveredInput): UncoveredValue[] {
           fitting = groups.filter((g) => g.covers(span.kind, value));
           fittingByToken.set(span.kind + value, fitting);
         }
-        if (fitting.some((g) => insideGroup(g, span))) continue;
+        const covering = fitting.filter((g) => insideGroup(g, span));
+        if (covering.some((g) => g.promised)) promisedDateEnds.add(span.end);
+        if (covering.length > 0) continue;
         if (coveredByLine(key)) continue;
+        if (
+          span.kind === "number" &&
+          ordinalDayCovered(text, span, lastMonth, promisedDateEnds)
+        ) {
+          continue;
+        }
       }
       result.push({ kind: span.kind, source, text: value });
     }
